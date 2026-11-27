@@ -284,11 +284,12 @@
    over its shadow. Pointed at, the card's resting shadow cross-fades into a lifted one,
    the way `shadow-card` gives way to `shadow-card-lift`.
 
-   The shadow changes image rather than moving or fading: WebKitGTK puts a moving or
-   fading shadow in a layer of its own, and draws nothing of it there. Moving the card
-   layers it too, and WebKit then layers every card painted over it, losing their shadows
-   and flickering their edges. So the card being handled is raised over its neighbors
-   until it has settled, and nothing paints over it. */
+   Nothing here moves by a transform or fades by opacity: WebKitGTK gives what does a
+   layer of its own while it animates, draws a new layer blank for a frame or two (the
+   card face flashed out as the pointer left it), draws a shadow's border image there not
+   at all, and layers every card painted over it too. So the shadow changes image, the
+   card lifts by `top`, and its heart fades by color (see RecipeGrid). The card being
+   handled is raised over its neighbors until it has settled, so its shadow lies on them. */
 @utility card-face {
   border-radius: 3px;
   background: var(--card-face-image) 0 0 / 100% 100% no-repeat;
@@ -428,9 +429,10 @@
    pointer (see RecipeGrid). */
 [data-masonry][data-scrolling] [data-id] button,
 [data-masonry][data-scrolling] [data-id] article::before {
-  translate: none;
-  rotate: none;
   transition: none;
+}
+[data-masonry][data-scrolling] [data-id] .card-face {
+  top: 0;
 }
 [data-masonry][data-scrolling] [data-id] article::before {
   border-image-source: var(--card-shadow-image);

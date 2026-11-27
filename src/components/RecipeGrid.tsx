@@ -22,8 +22,12 @@ function FavoriteButton({ recipe, onToggle, className }: { recipe: RecipeSummary
       aria-label={recipe.favorite ? "Remove from favorites" : "Add to favorites"}
       aria-pressed={recipe.favorite}
       className={cx(
-        "flex size-10 items-center justify-center rounded-full bg-card/90 shadow-soft transition duration-150 hover:scale-105 active:scale-95",
-        recipe.favorite ? "text-tomato" : "text-ink-soft opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+        // It comes and goes by color, not opacity or scale, which would give it a layer of its
+        // own (see `card-cast`).
+        "flex size-10 items-center justify-center rounded-full transition-[background-color,color,box-shadow] duration-150",
+        recipe.favorite
+          ? "bg-card/90 text-tomato shadow-soft hover:bg-card"
+          : "bg-transparent text-transparent group-hover:bg-card/90 group-hover:text-ink-soft group-hover:shadow-soft hover:bg-card focus-visible:bg-card/90 focus-visible:text-ink-soft focus-visible:shadow-soft",
         className,
       )}
     >
@@ -64,11 +68,11 @@ function guessHeight(recipe: RecipeSummary, column: number): number {
 }
 
 /**
- * Each recipe is an index card in the box. Pointed at, it lifts and tips a little as if
- * drawn out by a corner; pressed, it settles back down. Its shadow follows (`card-cast`).
+ * Each recipe is an index card in the box. Pointed at, it lifts a little; pressed, it settles
+ * back down. Its shadow follows (`card-cast`). It moves by `top` rather than a transform,
+ * which would give it a layer of its own (see `card-cast`).
  */
-const HANDLED =
-  "transition-[translate,rotate] duration-300 ease-paper group-hover:-translate-y-[3px] group-hover:-rotate-[0.5deg] active:translate-y-0 active:rotate-0 active:duration-100";
+const HANDLED = "top-0 transition-[top] duration-300 ease-paper group-hover:-top-[3px] active:top-0 active:duration-100";
 
 export function RecipeCard({
   recipe,
@@ -127,7 +131,7 @@ export function FeaturedRecipe({
         onClick={onOpen}
         aria-label={recipe.title}
         data-tile={recipe.id}
-        className="card-stock grid w-full p-4 text-left shadow-card transition-[translate,box-shadow] duration-300 ease-paper hover:-translate-y-[2px] hover:shadow-card-lift active:translate-y-0 active:shadow-card-press active:duration-100 @3xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]"
+        className="card-stock relative top-0 grid w-full p-4 text-left shadow-card transition-[top,box-shadow] duration-300 ease-paper hover:-top-[2px] hover:shadow-card-lift active:top-0 active:shadow-card-press active:duration-100 @3xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]"
       >
         <div data-turn="photo" className="overflow-hidden rounded-[2px] ring-1 ring-[rgb(60_40_20/0.12)]">
           <RecipeImage file={recipe.image} title={recipe.title} className="aspect-[16/10] size-full" />
