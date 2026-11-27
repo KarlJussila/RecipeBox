@@ -108,9 +108,10 @@
     /* Grain shared by every paper surface, drawn ahead of time (assets/paper.py): drawn
        live from an SVG noise filter, it was slow to paint. */
     --noise: image-set(url("./paper/grain.png") 2x);
-    /* A grid card's face and shadow, drawn ahead of time (see `card-face`). */
+    /* A grid card's face and shadows, drawn ahead of time (see `card-face`). */
     --card-face-image: url("./paper/card-face-light.png");
     --card-shadow-image: url("./paper/card-shadow-light.png");
+    --card-lift-image: url("./paper/card-lift-light.png");
     /* The sheet under the cards: barely aged, with a few faint stains and darker edges. */
     --sheet: #f8f0dc;
     --sheet-edge: rgb(160 112 40 / 0.14);
@@ -181,6 +182,7 @@
     --card-cast: rgb(0 0 0 / 0.6);
     --card-face-image: url("./paper/card-face-dark.png");
     --card-shadow-image: url("./paper/card-shadow-dark.png");
+    --card-lift-image: url("./paper/card-lift-dark.png");
     --tin-shadow: 1px 0 0 rgb(0 0 0 / 0.3), 4px 0 16px rgb(0 0 0 / 0.25);
     --pen: rgb(239 226 207 / 0.55);
     --tab: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='30'%3E%3Cpath d='M0.5 30 9.35 0.5h41.3L59.5 30' fill='none' stroke='%23e0cdb0' stroke-opacity='0.42'/%3E%3C/svg%3E");
@@ -274,36 +276,44 @@
   border-radius: 3px;
 }
 
-/* The cards in the recipe grid: `card-stock` and its shadow drawn from images
+/* The cards in the recipe grid: `card-stock` and its shadows drawn from images
    (assets/paper.py) rather than painted live. Painting the gradients, grain, and blurred
    shadows of hundreds of cards made the box fall behind a fast scroll and catch. Images
    can't be recolored, so the colors behind them live in assets/paper.py too. `card-face`
-   goes on the card, positioned so it lies over its shadow, and `card-cast` on what holds
-   it. The shadow follows the card as it's handled, the way `shadow-card-lift` and
-   `shadow-card-press` would have it. */
+   goes on the card and `card-cast` on what holds it, with the card positioned so it lies
+   over its shadow. Pointed at, the card's resting shadow cross-fades into a lifted one,
+   the way `shadow-card` gives way to `shadow-card-lift`.
+
+   The shadow changes image rather than moving or fading: WebKitGTK puts a moving or
+   fading shadow in a layer of its own, and draws nothing of it there. Moving the card
+   layers it too, and WebKit then layers every card painted over it, losing their shadows
+   and flickering their edges. So the card being handled is raised over its neighbors
+   until it has settled, and nothing paints over it. */
 @utility card-face {
   border-radius: 3px;
   background: var(--card-face-image) 0 0 / 100% 100% no-repeat;
   box-shadow: inset 0 0 0 1px var(--card-rim);
 }
 @utility card-cast {
+  z-index: 0;
+  transition: z-index 0s 300ms;
+  &:hover {
+    z-index: 1;
+    transition-delay: 0s;
+  }
   &::before {
     content: "";
     position: absolute;
     inset: -40px;
     border-image: var(--card-shadow-image) 180 / 90px;
     pointer-events: none;
-    transition: translate 300ms var(--ease-paper), rotate 300ms var(--ease-paper), scale 300ms var(--ease-paper);
+    transition: border-image-source 300ms var(--ease-paper);
   }
   &:hover::before {
-    translate: 0 5px;
-    rotate: -0.5deg;
-    scale: 1.02;
+    border-image-source: var(--card-lift-image);
   }
   &:has(> button:active)::before {
-    translate: 0 -5px;
-    rotate: none;
-    scale: 0.98;
+    border-image-source: var(--card-shadow-image);
     transition-duration: 100ms;
   }
 }
@@ -441,8 +451,10 @@ html.turning :is(.animate-fade-in, .animate-rise, .animate-drop-in) {
 [data-masonry][data-scrolling] [data-id] article::before {
   translate: none;
   rotate: none;
-  scale: none;
   transition: none;
+}
+[data-masonry][data-scrolling] [data-id] article::before {
+  border-image-source: var(--card-shadow-image);
 }
 [data-masonry][data-scrolling] [data-id] button[aria-pressed="false"] {
   opacity: 0;

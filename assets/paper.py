@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Draws the paper images the recipe grid uses in place of effects that are slow to paint:
-the grain, and an index card's face and shadow. Run it after changing the colors below,
+the grain, and an index card's face and shadows. Run it after changing the colors below,
 which match those in src/styles.css. Writes src/paper/*.png at twice CSS size.
 
     python3 assets/paper.py      (needs Pillow and numpy, and rsvg-convert for the grain)
@@ -108,10 +108,11 @@ def main():
     box = (PAD, PAD, PAD + BOX, PAD + BOX)
     for name, theme in THEMES.items():
         save(f"card-face-{name}.png", *face(theme, grain))
-        # `0 1px 1px` and `0 10px 22px -10px`. Unlike box-shadow, it carries on under the card,
-        # which hides it: the shadow slides away from the card as it lifts, and a hole the
-        # card's shape would slide out from under it.
+        # A resting card's: `0 1px 1px` and `0 10px 22px -10px`. Unlike box-shadow, it carries
+        # on under the card, which hides it.
         save(f"card-shadow-{name}.png", [solid(theme["cast"], shadow(box, 0, 10, 22, -10, size)), solid(theme["drop"], shadow(box, 0, 1, 1, 0, size))], size)
+        # A lifted card's: `0 2px 3px` and `0 18px 30px -12px` under a card raised 3px.
+        save(f"card-lift-{name}.png", [solid(theme["cast"], shadow(box, 0, 15, 30, -12, size)), solid(theme["drop"], shadow(box, 0, -1, 3, 0, size))], size)
 
 
 if __name__ == "__main__":
