@@ -3,6 +3,7 @@
 @import "@fontsource-variable/figtree/index.css";
 @import "@fontsource/nothing-you-could-do/latin-400.css";
 @import "tailwindcss";
+@source not "../assets";
 
 /* Dark mode is a user choice (Settings → Appearance), applied as a class on <html>. */
 @custom-variant dark (&:where(.dark, .dark *));
@@ -104,8 +105,12 @@
 
 @layer base {
   :root {
-    /* Grain shared by every paper surface. */
-    --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .4 0 0 0 0 .3 0 0 0 0 .15 0 0 0 .08 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    /* Grain shared by every paper surface, drawn ahead of time (assets/paper.py): drawn
+       live from an SVG noise filter, it was slow to paint. */
+    --noise: image-set(url("./paper/grain.png") 2x);
+    /* A grid card's face and shadow, drawn ahead of time (see `card-face`). */
+    --card-face-image: url("./paper/card-face-light.png");
+    --card-shadow-image: url("./paper/card-shadow-light.png");
     /* The sheet under the cards: barely aged, with a few faint stains and darker edges. */
     --sheet: #f8f0dc;
     --sheet-edge: rgb(160 112 40 / 0.14);
@@ -174,6 +179,8 @@
     --card-rim: rgb(255 255 255 / 0.05);
     --card-drop: rgb(0 0 0 / 0.3);
     --card-cast: rgb(0 0 0 / 0.6);
+    --card-face-image: url("./paper/card-face-dark.png");
+    --card-shadow-image: url("./paper/card-shadow-dark.png");
     --tin-shadow: 1px 0 0 rgb(0 0 0 / 0.3), 4px 0 16px rgb(0 0 0 / 0.25);
     --pen: rgb(239 226 207 / 0.55);
     --tab: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='30'%3E%3Cpath d='M0.5 30 9.35 0.5h41.3L59.5 30' fill='none' stroke='%23e0cdb0' stroke-opacity='0.42'/%3E%3C/svg%3E");
@@ -265,6 +272,39 @@
     var(--stock-mottle),
     var(--noise);
   border-radius: 3px;
+}
+
+/* The cards in the recipe grid: `card-stock` and its shadow drawn from images
+   (assets/paper.py) rather than painted live. Painting the gradients, grain, and blurred
+   shadows of hundreds of cards made the box fall behind a fast scroll and catch. Images
+   can't be recolored, so the colors behind them live in assets/paper.py too. `card-face`
+   goes on the card, positioned so it lies over its shadow, and `card-cast` on what holds
+   it. The shadow follows the card as it's handled, the way `shadow-card-lift` and
+   `shadow-card-press` would have it. */
+@utility card-face {
+  border-radius: 3px;
+  border-image: var(--card-face-image) 100 fill / 50px;
+}
+@utility card-cast {
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -40px;
+    border-image: var(--card-shadow-image) 180 / 90px;
+    pointer-events: none;
+    transition: translate 300ms var(--ease-paper), rotate 300ms var(--ease-paper), scale 300ms var(--ease-paper);
+  }
+  &:hover::before {
+    translate: 0 5px;
+    rotate: -0.5deg;
+    scale: 1.02;
+  }
+  &:has(> button:active)::before {
+    translate: 0 -5px;
+    rotate: none;
+    scale: 0.98;
+    transition-duration: 100ms;
+  }
 }
 
 /* A divider tab: the outline of a trapezoid in the umber of an outlined button, open at
@@ -396,9 +436,11 @@ html.turning :is(.animate-fade-in, .animate-rise, .animate-drop-in) {
 
 /* Cards stay put while the box scrolls, rather than lifting as they pass under the
    pointer (see RecipeGrid). */
-[data-masonry][data-scrolling] [data-id] button {
+[data-masonry][data-scrolling] [data-id] button,
+[data-masonry][data-scrolling] [data-id] article::before {
   translate: none;
   rotate: none;
+  scale: none;
   transition: none;
 }
 [data-masonry][data-scrolling] [data-id] button[aria-pressed="false"] {

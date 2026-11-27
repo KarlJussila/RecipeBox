@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Clock, Heart } from "lucide-react";
 import { formatMinutes } from "../lib/extract/duration";
-import { LoadPhotos, nearScreen, scrollParent, useNearScreen, type NearScreen } from "../lib/nearScreen";
+import { LoadPhotos, nearScreen, photoSweep, scrollParent, useNearScreen, type NearScreen, type PhotoSweep } from "../lib/nearScreen";
 import type { RecipeSummary } from "../lib/types";
 import { RecipeImage } from "./RecipeImage";
 import { cx, Eyebrow } from "./ui";
@@ -70,10 +70,10 @@ function guessHeight(recipe: RecipeSummary, column: number): number {
 
 /**
  * Each recipe is an index card in the box. Pointed at, it lifts and tips a little as if
- * drawn out by a corner; pressed, it settles back down.
+ * drawn out by a corner; pressed, it settles back down. Its shadow follows (`card-cast`).
  */
 const HANDLED =
-  "transition-[translate,rotate,box-shadow] duration-300 ease-paper hover:-translate-y-[3px] hover:-rotate-[0.5deg] hover:shadow-card-lift active:translate-y-0 active:rotate-0 active:shadow-card-press active:duration-100";
+  "transition-[translate,rotate] duration-300 ease-paper group-hover:-translate-y-[3px] group-hover:-rotate-[0.5deg] active:translate-y-0 active:rotate-0 active:duration-100";
 
 export function RecipeCard({
   recipe,
@@ -89,12 +89,12 @@ export function RecipeCard({
 }) {
   const arriving = useArriving(recipe);
   return (
-    <article className={cx("group relative", arriving && "animate-drop-in")}>
+    <article className={cx("group card-cast relative", arriving && "animate-drop-in")}>
       <button
         type="button"
         onClick={onOpen}
         style={turning(recipe, active, "card")}
-        className={cx("card-stock block w-full px-3 pt-3 pb-4 text-left shadow-card", HANDLED)}
+        className={cx("card-face relative block w-full px-3 pt-3 pb-4 text-left", HANDLED)}
         aria-label={recipe.title}
       >
         <div
@@ -185,7 +185,8 @@ const sizeKey = (r: RecipeSummary, column: number) =>
  * Holds one card in its column. Once the card's height is sure, the browser skips
  * drawing it while it's well off screen, standing in a box of that height, so a box of
  * hundreds of recipes lays out as quickly as a few dozen. When the card comes within a
- * screen and a half of view, its photo starts loading and it's drawn ahead of showing.
+ * screen and a half of view, it's drawn ahead of showing, and its photo loads then if the
+ * grid's sweep through the box hasn't loaded it already.
  *
  * Nothing in a card may get a compositing layer of its own (backdrop-filter, will-change,
  * and the like): WebKitGTK 2.54 can deadlock when layers come and go while the page
@@ -193,19 +194,24 @@ const sizeKey = (r: RecipeSummary, column: number) =>
  */
 function Slot({
   recipe,
+  index,
   height,
   near,
+  sweep,
   measure,
   children,
 }: {
   recipe: RecipeSummary;
+  index: number;
   height: number | undefined;
   near: NearScreen;
+  sweep: PhotoSweep;
   measure: ResizeObserver;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const load = useNearScreen(near, ref);
+  const seen = useNearScreen(near, ref);
+  const load = sweep.use(index) || seen;
   // The same callback every render: a new one would be detached and attached again, and
   // each fresh observe measures the card again.
   const attach = useCallback(
@@ -267,6 +273,9 @@ export const RecipeGrid = memo(function RecipeGrid({
 
   const near = useMemo(() => nearScreen(() => scrollParent(ref.current)), []);
   useEffect(() => () => near.stop(), [near]);
+  const sweep = useMemo(() => photoSweep(), []);
+  useEffect(() => sweep.start(recipes.length, () => "scrolling" in (ref.current?.dataset ?? {})), [sweep, recipes.length]);
+  const index = new Map(recipes.map((r, i) => [r.id, i]));
 
   // While the box scrolls, cards passing under the pointer don't lift. Each lift gives the
   // card a compositing layer for a moment, and WebKitGTK can deadlock when layers come and
@@ -362,7 +371,7 @@ export const RecipeGrid = memo(function RecipeGrid({
       {width > 0 && columns.map((col, i) => (
         <div key={i} className="flex min-w-0 flex-1 flex-col" style={{ gap: GAP }}>
           {col.map((r) => (
-            <Slot key={r.id} recipe={r} height={sureHeight(r)} near={near} measure={measure}>
+            <Slot key={r.id} recipe={r} index={index.get(r.id)!} height={sureHeight(r)} near={near} sweep={sweep} measure={measure}>
               <RecipeCard recipe={r} active={active} onOpen={() => onOpen(r.id)} onToggleFavorite={() => onToggleFavorite(r)} />
             </Slot>
           ))}

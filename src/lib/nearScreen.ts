@@ -1,4 +1,4 @@
-import { createContext, useEffect, useState, type RefObject } from "react";
+import { createContext, useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 
 /**
  * Tells elements in a long scrolling list when they come within reach of the screen and
@@ -62,6 +62,42 @@ export function useNearScreen(near: NearScreen, ref: RefObject<HTMLElement | nul
     });
   }, [near, ref]);
   return seen;
+}
+
+/**
+ * Lets the photos in a long list load a few at a time, in list order, after the ones near
+ * the screen, so they're in before they're scrolled to. Each photo arriving costs the
+ * page some drawing, and arriving mid-scroll it made the scroll fall behind, so the sweep
+ * holds off while `busy` says the list is moving.
+ */
+export interface PhotoSweep {
+  /** Whether the photo at this place in the list may load yet. */
+  use(index: number): boolean;
+  /** Sweeps through a list this long, until stopped; it picks up where it left off. */
+  start(total: number, busy: () => boolean): () => void;
+}
+
+export function photoSweep(batch = 8, every = 80): PhotoSweep {
+  let upTo = 0;
+  const listeners = new Set<() => void>();
+  const subscribe = (fn: () => void) => {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  };
+  return {
+    use(index) {
+      return useSyncExternalStore(subscribe, () => index < upTo);
+    },
+    start(total, busy) {
+      const timer = window.setInterval(() => {
+        if (upTo >= total) return window.clearInterval(timer);
+        if (busy()) return;
+        upTo += batch;
+        for (const fn of listeners) fn();
+      }, every);
+      return () => window.clearInterval(timer);
+    },
+  };
 }
 
 /**
