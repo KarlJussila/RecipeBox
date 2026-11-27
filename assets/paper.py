@@ -18,20 +18,21 @@ GRAIN = """<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><fil
 # A card's shadow is drawn around a BOX-square card with PAD of room for it, and the
 # stylesheet slices it 9 ways (see `card-cast` in styles.css), 90px in from each edge.
 BOX, PAD, RADIUS = 120, 40, 3
-# A card's face is drawn at a grid card's usual size and sliced 50px in from each edge
-# (see `card-face`), so its edges keep their width on any card and only the middle stretches.
+# A card's face is drawn at a grid card's usual size and stretched to fit each card (see
+# `card-face`). Slicing it 9 ways would keep its edges exact, but WebKit leaves hairline
+# seams between the slices of a card tipped as it's pointed at.
 FACE = (282, 380)
 THEMES = {
-    # From `card-stock` and its colors in styles.css: --stock, --stock-edge, --card-rim,
+    # From `card-stock` and its colors in styles.css: --stock, --stock-edge,
     # --stock-mottle as (rx, ry, x, y, color) for radial-gradient(rx ry at x y, color,
     # transparent 70%), and --card-drop and --card-cast. Colors are (r, g, b, alpha).
     "light": {
-        "stock": (0xF9, 0xF2, 0xE1, 1), "edge": (160, 112, 40, 0.12), "rim": (120, 85, 30, 0.1),
+        "stock": (0xF9, 0xF2, 0xE1, 1), "edge": (160, 112, 40, 0.12),
         "mottle": [(420, 300, 0.22, 0.30, (190, 140, 60, 0.05)), (380, 320, 0.80, 0.75, (190, 140, 60, 0.04))],
         "drop": (60, 40, 20, 0.1), "cast": (60, 40, 20, 0.32),
     },
     "dark": {
-        "stock": (0x36, 0x2B, 0x23, 1), "edge": (0, 0, 0, 0.22), "rim": (255, 255, 255, 0.05),
+        "stock": (0x36, 0x2B, 0x23, 1), "edge": (0, 0, 0, 0.22),
         "mottle": [(420, 300, 0.22, 0.30, (190, 140, 60, 0.04))],
         "drop": (0, 0, 0, 0.3), "cast": (0, 0, 0, 0.6),
     },
@@ -80,7 +81,8 @@ def save(name, layers, size, crop=None):
 
 def face(theme, grain):
     """`card-stock` on a FACE-sized card, as the browser paints it: the stock, the grain, the
-    mottle, the yellowing toward the edges, then the inset glow and rim of `shadow-card`."""
+    mottle, the yellowing toward the edges, then the inset glow of `shadow-card`. Its 1px
+    rim is left to the stylesheet, so it stays 1px on any card."""
     w, h = FACE
     size = (w * S, h * S)
     y, x = (np.mgrid[0 : size[1], 0 : size[0]].astype(np.float32) + 0.5) / S
@@ -95,7 +97,6 @@ def face(theme, grain):
     t = np.hypot((x - 0.5 * w) / (0.75 * w), (y - 0.45 * h) / (0.7 * h))
     layers.append(solid(theme["edge"], np.clip((t - 0.55) / 0.45, 0, 1) * card))
     layers.append(solid(theme["edge"], blur(1 - card, 22) * card))
-    layers.append(solid(theme["rim"], card - mask((1, 1, w - 1, h - 1), size)))
     return layers, size
 
 
@@ -105,11 +106,12 @@ def main():
     grain = np.asarray(Image.open(os.path.join(OUT, "grain.png")).convert("RGBA"), np.float32) / 255
     size = ((BOX + 2 * PAD) * S,) * 2
     box = (PAD, PAD, PAD + BOX, PAD + BOX)
-    outside = 1 - mask(box, size)
     for name, theme in THEMES.items():
         save(f"card-face-{name}.png", *face(theme, grain))
-        # `0 1px 1px` and `0 10px 22px -10px`: outside the card only, as box-shadow paints them.
-        save(f"card-shadow-{name}.png", [solid(theme["cast"], shadow(box, 0, 10, 22, -10, size) * outside), solid(theme["drop"], shadow(box, 0, 1, 1, 0, size) * outside)], size)
+        # `0 1px 1px` and `0 10px 22px -10px`. Unlike box-shadow, it carries on under the card,
+        # which hides it: the shadow slides away from the card as it lifts, and a hole the
+        # card's shape would slide out from under it.
+        save(f"card-shadow-{name}.png", [solid(theme["cast"], shadow(box, 0, 10, 22, -10, size)), solid(theme["drop"], shadow(box, 0, 1, 1, 0, size))], size)
 
 
 if __name__ == "__main__":
