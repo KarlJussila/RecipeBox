@@ -31,6 +31,10 @@ export function useLibrary() {
     setRecipes(list);
     setTags(tagList);
   }, []);
+  /** Changes one recipe in the list, for a change that's already saved and touches nothing else. */
+  const patch = useCallback((id: string, changes: Partial<RecipeSummary>) => {
+    setRecipes((list) => list && list.map((r) => (r.id === id ? { ...r, ...changes } : r)));
+  }, []);
 
   useEffect(() => {
     void reload();
@@ -39,7 +43,7 @@ export function useLibrary() {
     return () => void unlisten.then((fn) => fn());
   }, [reload]);
 
-  return { recipes, tags, reload };
+  return { recipes, tags, reload, patch };
 }
 
 function useDebounced<T>(value: T, ms: number): T {

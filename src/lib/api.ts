@@ -90,6 +90,7 @@ export function imageSrc(file: string | null, card = false): string | null {
 
 export const api = {
   listRecipes: () => invoke<RecipeSummary[]>("list_recipes"),
+  nextUntagged: () => invoke<string | null>("next_untagged"),
   getRecipe: (id: string) => invoke<Recipe | null>("get_recipe", { id }),
   saveRecipe: (recipe: Recipe) => invoke<Recipe>("save_recipe", { recipe }),
   deleteRecipe: (id: string) => invoke<void>("delete_recipe", { id }),

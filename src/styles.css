@@ -387,6 +387,13 @@ html.turning :is(.animate-fade-in, .animate-rise, .animate-drop-in) {
   .print-break-avoid { break-inside: avoid; }
 }
 
+/* The browser draws a card it's skipping only once it's on screen, which in a quick
+   scroll is after it has already slid into view blank. Cards a screen or so away are
+   drawn ahead (see RecipeGrid). */
+[data-masonry] [data-id][data-near] {
+  content-visibility: visible !important;
+}
+
 /* Cards stay put while the box scrolls, rather than lifting as they pass under the
    pointer (see RecipeGrid). */
 [data-masonry][data-scrolling] [data-id] button {

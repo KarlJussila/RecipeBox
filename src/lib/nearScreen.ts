@@ -1,44 +1,40 @@
 import { createContext, useEffect, useState, type RefObject } from "react";
 
 /**
- * Tells elements in a long scrolling list when they come within reach of the screen, so
- * their photos can start loading a screen or so ahead. The recipe grid skips drawing
- * cards that are off screen, and `loading="lazy"` wouldn't start a photo until its card
- * was drawn, which is too late.
+ * Tells elements in a long scrolling list when they come within reach of the screen and
+ * go out of it again, so their photos can start loading, and they can be drawn, a screen
+ * or so ahead. The recipe grid skips drawing cards that are off screen, and on its own
+ * the browser wouldn't draw one, or start its photo for `loading="lazy"`, until it was
+ * already showing, which is too late.
  */
 export interface NearScreen {
-  watch(el: Element, onNear: () => void): () => void;
+  watch(el: Element, onChange: (near: boolean) => void): () => void;
   stop(): void;
 }
 
 /** `getRoot` is asked for the scrolling element the first time something is watched. */
 export function nearScreen(getRoot: () => Element | null, margin = "150% 0px"): NearScreen {
   let observer: IntersectionObserver | null = null;
-  const waiting = new Map<Element, () => void>();
+  const watching = new Map<Element, (near: boolean) => void>();
   return {
-    watch(el, onNear) {
+    watch(el, onChange) {
       observer ??= new IntersectionObserver(
         (entries) => {
-          for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            waiting.get(entry.target)?.();
-            waiting.delete(entry.target);
-            observer?.unobserve(entry.target);
-          }
+          for (const entry of entries) watching.get(entry.target)?.(entry.isIntersecting);
         },
         { root: getRoot(), rootMargin: margin },
       );
-      waiting.set(el, onNear);
+      watching.set(el, onChange);
       observer.observe(el);
       return () => {
-        waiting.delete(el);
+        watching.delete(el);
         observer?.unobserve(el);
       };
     },
     stop() {
       observer?.disconnect();
       observer = null;
-      waiting.clear();
+      watching.clear();
     },
   };
 }
@@ -51,13 +47,20 @@ export function scrollParent(el: Element | null): Element | null {
   return null;
 }
 
-/** Whether the element has come near the screen yet; once it has, it stays true. */
-export function useNearScreen(near: NearScreen, ref: RefObject<Element | null>): boolean {
+/**
+ * Whether the element has come near the screen yet; once it has, it stays true. While
+ * it's near, it's also marked `data-near`, without a render, for styles to draw it ahead.
+ */
+export function useNearScreen(near: NearScreen, ref: RefObject<HTMLElement | null>): boolean {
   const [seen, setSeen] = useState(false);
   useEffect(() => {
-    if (seen || !ref.current) return;
-    return near.watch(ref.current, () => setSeen(true));
-  }, [near, seen, ref]);
+    const el = ref.current;
+    if (!el) return;
+    return near.watch(el, (isNear) => {
+      el.toggleAttribute("data-near", isNear);
+      if (isNear) setSeen(true);
+    });
+  }, [near, ref]);
   return seen;
 }
 

@@ -24,7 +24,7 @@ const RETRY_MIN_MS = 60 * 1000;
 
 export default function App() {
   const toast = useToast();
-  const { recipes, tags, reload } = useLibrary();
+  const { recipes, tags, reload, patch } = useLibrary();
   const [view, setView] = useState<View>({ name: "list" });
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   /** Null until read from disk, so nothing is tagged before the cook's choices are known. */
@@ -85,13 +85,13 @@ export default function App() {
       window.clearTimeout(retryTimer.current);
       let failed = false;
       try {
-        // Re-read the list each time so recipes imported meanwhile are included.
+        // Asked again each time so recipes imported meanwhile are included.
         for (;;) {
-          const next = (await api.listRecipes()).find((r) => r.needsTags);
-          if (!next) break;
-          setTagging((s) => new Set(s).add(next.id));
+          const id = await api.nextUntagged();
+          if (!id) break;
+          setTagging((s) => new Set(s).add(id));
           try {
-            await tagRecipe(next.id, effectiveLlm(settingsRef.current?.llm));
+            await tagRecipe(id, effectiveLlm(settingsRef.current?.llm));
           } catch (e) {
             if (opts.reportErrors) toast({ message: `Couldn't choose tags: ${e instanceof Error ? e.message : e}`, tone: "error" });
             failed = true;
@@ -99,7 +99,7 @@ export default function App() {
           } finally {
             setTagging((s) => {
               const rest = new Set(s);
-              rest.delete(next.id);
+              rest.delete(id);
               return rest;
             });
           }
@@ -334,7 +334,7 @@ export default function App() {
 
   const toggleFavorite = async (r: RecipeSummary) => {
     await api.setFavorite(r.id, !r.favorite);
-    await reload();
+    patch(r.id, { favorite: !r.favorite });
   };
 
   const sidebar = ({ sheetRef, onClose }: { sheetRef?: (el: HTMLDivElement | null) => void; onClose?: () => void } = {}) => (

@@ -1,5 +1,5 @@
 import { ChevronDown, Menu, Plus, Puzzle, Search, SearchX, X } from "lucide-react";
-import { useEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
 import type { RecipeSummary } from "../lib/types";
 import { hasFilters, NO_FILTERS, type Filters, type Sort } from "../state";
 import { FeaturedRecipe, RecipeGrid } from "./RecipeGrid";
@@ -70,7 +70,13 @@ export function LibraryView({
   const filtered = hasFilters(filters);
   const showFeatured = !filtered && filters.sort === "newest" && library.length >= 4;
   const featured = showFeatured ? results[0] : null;
-  const rest = featured ? results.slice(1) : results;
+  const rest = useMemo(() => (featured ? results.slice(1) : results), [results, featured]);
+  // The grid is handed the same props from one render to the next, so it's left alone
+  // while nothing in it changes, e.g. while a dialog opens over it.
+  const handlers = useRef({ onOpen, onToggleFavorite });
+  handlers.current = { onOpen, onToggleFavorite };
+  const openCard = useCallback((id: string) => handlers.current.onOpen(id), []);
+  const toggleCard = useCallback((r: RecipeSummary) => handlers.current.onToggleFavorite(r), []);
   const clearAll = () => onFiltersChange({ ...NO_FILTERS, sort: filters.sort });
 
   // When the index is put away, her place goes back to the button that drew it out.
@@ -207,7 +213,7 @@ export function LibraryView({
                 </Button>
               </div>
             ) : (
-              <RecipeGrid recipes={rest} active={active} onOpen={onOpen} onToggleFavorite={onToggleFavorite} />
+              <RecipeGrid recipes={rest} active={active} onOpen={openCard} onToggleFavorite={toggleCard} />
             )}
 
             {results.length > 6 && (

@@ -395,6 +395,13 @@ impl Db {
         Ok(image)
     }
 
+    pub fn next_untagged(&self) -> Result<Option<String>> {
+        self.conn
+            .query_row("SELECT id FROM recipes WHERE needs_tags ORDER BY created_at DESC LIMIT 1", [], |r| r.get(0))
+            .optional()
+            .map_err(err)
+    }
+
     pub fn set_favorite(&self, id: &str, favorite: bool) -> Result<()> {
         self.conn
             .execute("UPDATE recipes SET favorite = ?2 WHERE id = ?1", params![id, favorite])

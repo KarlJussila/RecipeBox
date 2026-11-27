@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Clock, Heart } from "lucide-react";
 import { formatMinutes } from "../lib/extract/duration";
 import { LoadPhotos, nearScreen, scrollParent, useNearScreen, type NearScreen } from "../lib/nearScreen";
@@ -52,9 +52,20 @@ function Meta({ recipe }: { recipe: RecipeSummary }) {
  * taller than 5:7 is trimmed so it doesn't run the length of the column. A missing photo
  * gets the usual 4:3 patch.
  */
-function photoShape(recipe: RecipeSummary): string {
-  const aspect = recipe.image && recipe.imageAspect ? Math.min(Math.max(recipe.imageAspect, 9 / 16), 7 / 5) : 3 / 4;
-  return `1 / ${aspect}`;
+function photoAspect(recipe: RecipeSummary): number {
+  return recipe.image && recipe.imageAspect ? Math.min(Math.max(recipe.imageAspect, 9 / 16), 7 / 5) : 3 / 4;
+}
+const photoShape = (recipe: RecipeSummary) => `1 / ${photoAspect(recipe)}`;
+
+/**
+ * About how tall a card in a column this wide will be, before it's been measured: its
+ * photo, and its writing below, with a title over a line's worth of letters taken to wrap.
+ * The closer this is, the fewer cards move to another column (and are built again) once
+ * they're measured.
+ */
+function guessHeight(recipe: RecipeSummary, column: number): number {
+  const lines = recipe.title.length * 9.1 > column - 36 ? 2 : 1;
+  return (column - 24) * photoAspect(recipe) + 63 + 29 * lines - (recipe.sourceName ? 0 : 20) - (recipe.totalMinutes === null ? 24 : 0);
 }
 
 /**
@@ -172,9 +183,9 @@ const sizeKey = (r: RecipeSummary, column: number) =>
 
 /**
  * Holds one card in its column. Once the card's height is sure, the browser skips
- * drawing it while it's off screen, standing in a box of that height, so a box of
- * hundreds of recipes lays out as quickly as a few dozen. Its photo starts loading when
- * the card comes within a screen or so of view.
+ * drawing it while it's well off screen, standing in a box of that height, so a box of
+ * hundreds of recipes lays out as quickly as a few dozen. When the card comes within a
+ * screen and a half of view, its photo starts loading and it's drawn ahead of showing.
  *
  * Nothing in a card may get a compositing layer of its own (backdrop-filter, will-change,
  * and the like): WebKitGTK 2.54 can deadlock when layers come and go while the page
@@ -195,14 +206,20 @@ function Slot({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const load = useNearScreen(near, ref);
+  // The same callback every render: a new one would be detached and attached again, and
+  // each fresh observe measures the card again.
+  const attach = useCallback(
+    (el: HTMLDivElement | null) => {
+      ref.current = el;
+      if (!el) return;
+      measure.observe(el);
+      return () => measure.unobserve(el);
+    },
+    [measure],
+  );
   return (
     <div
-      ref={(el) => {
-        ref.current = el;
-        if (!el) return;
-        measure.observe(el);
-        return () => measure.unobserve(el);
-      }}
+      ref={attach}
       data-id={recipe.id}
       style={{
         padding: `${ROOM.top}px ${ROOM.side}px ${ROOM.bottom}px`,
@@ -219,8 +236,10 @@ function Slot({
  * The cards laid out like a spread of index cards: in columns, each card dropped into
  * whichever column is shortest so far, so the space between cards is the same every way
  * while their tops don't line up in rows. Each card's height is measured as it renders.
+ * The shortest column is judged from heights guessed before the cards are measured, so on
+ * a first showing the columns can end a little unevenly.
  */
-export function RecipeGrid({
+export const RecipeGrid = memo(function RecipeGrid({
   recipes,
   active,
   onOpen,
@@ -236,8 +255,10 @@ export function RecipeGrid({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    setWidth(el.clientWidth);
-    const observer = new ResizeObserver(() => setWidth(el.clientWidth));
+    // A width of nothing (the grid hidden) would pile every card into one column.
+    const read = () => el.clientWidth > 0 && setWidth(el.clientWidth);
+    read();
+    const observer = new ResizeObserver(read);
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -271,10 +292,24 @@ export function RecipeGrid({
   byId.current = new Map(recipes.map((r) => [r.id, r]));
   const columnRef = useRef(column);
   columnRef.current = column;
-  const [measured, setMeasured] = useState(0);
-  const record = useMemo(
-    () => (slots: Iterable<Element>) => {
+  // Counts measurements, so the slots take up their cards' new heights.
+  const [, setMeasured] = useState(0);
+  const record = useMemo(() => {
+    // Once the fonts are in, every card is measured again, so it can be skipped while off
+    // screen. (WebKitGTK doesn't always say when fonts finish loading, but `ready` keeps
+    // its word.)
+    let waiting = false;
+    const afterFonts = () => {
+      if (waiting) return;
+      waiting = true;
+      void document.fonts.ready.then(() => {
+        waiting = false;
+        if (ref.current) record(ref.current.querySelectorAll("[data-id]"));
+      });
+    };
+    const record = (slots: Iterable<Element>) => {
       const sure = document.fonts.status === "loaded";
+      if (!sure) afterFonts();
       let changed = false;
       for (const slot of slots) {
         const recipe = byId.current.get((slot as HTMLElement).dataset.id!);
@@ -292,38 +327,42 @@ export function RecipeGrid({
         }
       }
       if (changed) setMeasured((m) => m + 1);
-    },
-    [],
-  );
+    };
+    return record;
+  }, []);
   const measure = useMemo(() => new ResizeObserver((entries) => record(entries.map((e) => e.target))), [record]);
   useEffect(() => () => measure.disconnect(), [measure]);
-  // Once the fonts are in, every card is measured again, so it can be skipped while off screen.
-  useEffect(() => {
-    const again = () => ref.current && record(ref.current.querySelectorAll("[data-id]"));
-    document.fonts.addEventListener("loadingdone", again);
-    return () => document.fonts.removeEventListener("loadingdone", again);
-  }, [record]);
 
-  const columns = useMemo(() => {
-    const cols: { recipe: RecipeSummary; height: number | undefined }[][] = Array.from({ length: count }, () => []);
+  // Each card's column is settled when the cards are laid out, from the heights known then
+  // (or guessed), and kept while they're measured: a card moved to another column is built
+  // all over again, and the handwriting arriving nudges every card's height a little.
+  // A change that leaves the cards in the same order, like a favorite, leaves them where they are.
+  const order = useMemo(() => recipes.map((r) => r.id).join(" "), [recipes]);
+  const placed = useMemo(() => {
+    const cols: string[][] = Array.from({ length: count }, () => []);
     const tops = new Array<number>(count).fill(0);
     for (const recipe of recipes) {
       const i = tops.indexOf(Math.min(...tops));
-      const known = cardHeights.get(sizeKey(recipe, column));
-      cols[i].push({ recipe, height: known?.sure ? known.height : undefined });
-      // Before a card is measured, it's taken to be about as tall as a card usually is.
-      tops[i] += (known?.height ?? 330) + GAP;
+      cols[i].push(recipe.id);
+      tops[i] += (cardHeights.get(sizeKey(recipe, column))?.height ?? guessHeight(recipe, column)) + GAP;
     }
     return cols;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recipes, count, column, measured]);
+  }, [order, count, column]);
+  const columns = placed.map((ids) => ids.map((id) => byId.current.get(id)!));
+  const sureHeight = (r: RecipeSummary) => {
+    const known = cardHeights.get(sizeKey(r, column));
+    return known?.sure ? known.height : undefined;
+  };
 
   return (
     <div ref={ref} data-masonry className="flex items-start" style={{ gap: GAP }}>
-      {columns.map((col, i) => (
+      {/* The cards wait for the grid's width, so they're built once in the right columns
+          rather than all in one column first. */}
+      {width > 0 && columns.map((col, i) => (
         <div key={i} className="flex min-w-0 flex-1 flex-col" style={{ gap: GAP }}>
-          {col.map(({ recipe: r, height }) => (
-            <Slot key={r.id} recipe={r} height={height} near={near} measure={measure}>
+          {col.map((r) => (
+            <Slot key={r.id} recipe={r} height={sureHeight(r)} near={near} measure={measure}>
               <RecipeCard recipe={r} active={active} onOpen={() => onOpen(r.id)} onToggleFavorite={() => onToggleFavorite(r)} />
             </Slot>
           ))}
@@ -331,4 +370,4 @@ export function RecipeGrid({
       ))}
     </div>
   );
-}
+});

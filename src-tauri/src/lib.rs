@@ -25,6 +25,9 @@ pub struct AppState {
     pub jobs: tools::Jobs,
     data_dir: PathBuf,
     images_dir: PathBuf,
+    /// Each photo's height over its width, by file name. A photo's file is never rewritten
+    /// under the same name, so a shape read once holds.
+    aspects: Mutex<HashMap<String, f64>>,
 }
 
 impl AppState {
@@ -66,15 +69,24 @@ fn app_info(app: tauri::AppHandle, state: State<AppState>) -> AppInfo {
 fn list_recipes(state: State<AppState>) -> Result<Vec<RecipeSummary>> {
     let mut recipes = state.db.lock().unwrap().list()?;
     // The library lays photos out at their own shape, so it needs each one's shape before
-    // it loads. Only the file's header is read.
+    // it loads. Only the file's header is read, and only the first time.
+    let mut aspects = state.aspects.lock().unwrap();
     for r in &mut recipes {
-        if let Some(size) = r.image.as_ref().and_then(|f| imagesize::size(state.images_dir.join(f)).ok()) {
-            if size.width > 0 {
-                r.image_aspect = Some(size.height as f64 / size.width as f64);
-            }
-        }
+        let Some(file) = &r.image else { continue };
+        r.image_aspect = aspects.get(file).copied().or_else(|| {
+            let size = imagesize::size(state.images_dir.join(file)).ok().filter(|s| s.width > 0)?;
+            let aspect = size.height as f64 / size.width as f64;
+            aspects.insert(file.clone(), aspect);
+            Some(aspect)
+        });
     }
     Ok(recipes)
+}
+
+/// The next recipe waiting for automatic tagging, newest first.
+#[tauri::command]
+fn next_untagged(state: State<AppState>) -> Result<Option<String>> {
+    state.db.lock().unwrap().next_untagged()
 }
 
 #[tauri::command]
@@ -349,7 +361,7 @@ pub fn run() {
                 eprintln!("Daily backup failed: {e}");
             }
             remove_orphan_images(&db, &images_dir);
-            app.manage(AppState { db: Mutex::new(db), imports: ImportBridge::default(), jobs: Default::default(), data_dir, images_dir });
+            app.manage(AppState { db: Mutex::new(db), imports: ImportBridge::default(), jobs: Default::default(), data_dir, images_dir, aspects: Default::default() });
 
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             {
@@ -368,6 +380,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             list_recipes,
+            next_untagged,
             get_recipe,
             save_recipe,
             delete_recipe,
