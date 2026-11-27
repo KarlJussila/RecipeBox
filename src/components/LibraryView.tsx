@@ -41,7 +41,6 @@ export function LibraryView({
   searching,
   searchRef,
   scrollRef,
-  active,
   onFiltersChange,
   onSortChange,
   onOpen,
@@ -56,8 +55,6 @@ export function LibraryView({
   searching: boolean;
   searchRef: RefObject<HTMLInputElement | null>;
   scrollRef: RefObject<HTMLDivElement | null>;
-  /** The recipe last opened, which the page-turn returns to. */
-  active: string | null;
   onFiltersChange: (f: Filters) => void;
   onSortChange: (s: Sort) => void;
   onOpen: (id: string) => void;
@@ -160,7 +157,7 @@ export function LibraryView({
           <>
             {featured && (
               <div className="mb-14">
-                <FeaturedRecipe recipe={featured} active={active} onOpen={() => onOpen(featured.id)} onToggleFavorite={() => onToggleFavorite(featured)} />
+                <FeaturedRecipe recipe={featured} onOpen={() => onOpen(featured.id)} onToggleFavorite={() => onToggleFavorite(featured)} />
               </div>
             )}
 
@@ -213,7 +210,7 @@ export function LibraryView({
                 </Button>
               </div>
             ) : (
-              <RecipeGrid recipes={rest} active={active} onOpen={openCard} onToggleFavorite={toggleCard} />
+              <RecipeGrid recipes={rest} onOpen={openCard} onToggleFavorite={toggleCard} />
             )}
 
             {results.length > 6 && (

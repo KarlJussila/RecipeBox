@@ -374,27 +374,6 @@
   scrollbar-color: rgb(255 255 255 / 0.18) transparent;
 }
 
-/* The page turns between the box and a recipe: the card that was clicked grows into the
-   recipe, and its photo moves to where the recipe keeps it. */
-::view-transition-group(*) {
-  animation-duration: 320ms;
-  animation-timing-function: var(--ease-paper);
-}
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 200ms;
-}
-/* The card grows into the page, showing the page's top as it does, rather than a strip
-   of the whole page hanging off it. */
-::view-transition-image-pair(recipe-card) {
-  overflow: clip;
-}
-/* Entrance animations would hide the new page while it's captured. Finishing them at
-   once, rather than removing them, keeps them from replaying when the turn is over. */
-html.turning :is(.animate-fade-in, .animate-rise, .animate-drop-in) {
-  animation-duration: 0s !important;
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
     transition-duration: 1ms !important;

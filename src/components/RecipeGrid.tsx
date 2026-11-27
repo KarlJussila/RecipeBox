@@ -14,11 +14,6 @@ function useArriving(recipe: RecipeSummary): boolean {
   return arriving;
 }
 
-/** Names the card that turns into the recipe page, and its photo, for the page-turn. */
-function turning(recipe: RecipeSummary, active: string | null | undefined, part: "card" | "photo") {
-  return recipe.id === active ? { viewTransitionName: `recipe-${part}` } : undefined;
-}
-
 function FavoriteButton({ recipe, onToggle, className }: { recipe: RecipeSummary; onToggle: () => void; className?: string }) {
   return (
     <button
@@ -77,13 +72,10 @@ const HANDLED =
 
 export function RecipeCard({
   recipe,
-  active,
   onOpen,
   onToggleFavorite,
 }: {
   recipe: RecipeSummary;
-  /** The recipe last opened, which the page-turn returns to. */
-  active?: string | null;
   onOpen: () => void;
   onToggleFavorite: () => void;
 }) {
@@ -93,12 +85,13 @@ export function RecipeCard({
       <button
         type="button"
         onClick={onOpen}
-        style={turning(recipe, active, "card")}
+        data-tile={recipe.id}
         className={cx("card-face relative block w-full px-3 pt-3 pb-4 text-left", HANDLED)}
         aria-label={recipe.title}
       >
         <div
-          style={{ aspectRatio: photoShape(recipe), ...turning(recipe, active, "photo") }}
+          data-turn="photo"
+          style={{ aspectRatio: photoShape(recipe) }}
           className="overflow-hidden rounded-[2px] ring-1 ring-[rgb(60_40_20/0.12)]"
         >
           <RecipeImage file={recipe.image} title={recipe.title} card className="size-full" />
@@ -119,12 +112,10 @@ export function RecipeCard({
 /** The newest recipe, set large like a magazine cover. */
 export function FeaturedRecipe({
   recipe,
-  active,
   onOpen,
   onToggleFavorite,
 }: {
   recipe: RecipeSummary;
-  active?: string | null;
   onOpen: () => void;
   onToggleFavorite: () => void;
 }) {
@@ -135,10 +126,10 @@ export function FeaturedRecipe({
         type="button"
         onClick={onOpen}
         aria-label={recipe.title}
-        style={turning(recipe, active, "card")}
+        data-tile={recipe.id}
         className="card-stock grid w-full p-4 text-left shadow-card transition-[translate,box-shadow] duration-300 ease-paper hover:-translate-y-[2px] hover:shadow-card-lift active:translate-y-0 active:shadow-card-press active:duration-100 @3xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]"
       >
-        <div style={turning(recipe, active, "photo")} className="overflow-hidden rounded-[2px] ring-1 ring-[rgb(60_40_20/0.12)]">
+        <div data-turn="photo" className="overflow-hidden rounded-[2px] ring-1 ring-[rgb(60_40_20/0.12)]">
           <RecipeImage file={recipe.image} title={recipe.title} className="aspect-[16/10] size-full" />
         </div>
         <div className="flex flex-col justify-center gap-4 p-8 @3xl:p-10">
@@ -247,12 +238,10 @@ function Slot({
  */
 export const RecipeGrid = memo(function RecipeGrid({
   recipes,
-  active,
   onOpen,
   onToggleFavorite,
 }: {
   recipes: RecipeSummary[];
-  active?: string | null;
   onOpen: (id: string) => void;
   onToggleFavorite: (recipe: RecipeSummary) => void;
 }) {
@@ -372,7 +361,7 @@ export const RecipeGrid = memo(function RecipeGrid({
         <div key={i} className="flex min-w-0 flex-1 flex-col" style={{ gap: GAP }}>
           {col.map((r) => (
             <Slot key={r.id} recipe={r} index={index.get(r.id)!} height={sureHeight(r)} near={near} sweep={sweep} measure={measure}>
-              <RecipeCard recipe={r} active={active} onOpen={() => onOpen(r.id)} onToggleFavorite={() => onToggleFavorite(r)} />
+              <RecipeCard recipe={r} onOpen={() => onOpen(r.id)} onToggleFavorite={() => onToggleFavorite(r)} />
             </Slot>
           ))}
         </div>

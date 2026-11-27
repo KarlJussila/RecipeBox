@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AddRecipeDialog, looksLikeUrl } from "./components/AddRecipeDialog";
 import { ManageTagsDialog } from "./components/ManageTagsDialog";
@@ -8,7 +8,7 @@ import { LibraryView } from "./components/LibraryView";
 import { RecipeView } from "./components/RecipeView";
 import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
-import { isMac, useToast } from "./components/ui";
+import { cx, isMac, useToast } from "./components/ui";
 import { api, type Settings } from "./lib/api";
 import { importHtml, importUrl, tagRecipe, type ImportResult } from "./lib/importer";
 import { effectiveLlm } from "./lib/llm";
@@ -35,11 +35,10 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [tagging, setTagging] = useState<Set<string>>(new Set());
   /** The recipe last opened: its card is the one the page turns from and back to. */
-  const [lastOpened, setLastOpened] = useState<string | null>(null);
+  const lastOpened = useRef<string | null>(null);
   const [preloaded, setPreloaded] = useState<Recipe | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listScroll = useRef<HTMLDivElement>(null);
-  const listScrollTop = useRef(0);
   const wide = useMedia(SHEET_QUERY);
   /** Where a recipe's ingredients sheet goes, in the sidebar, while one is open. */
   const [sheetSlot, setSheetSlot] = useState<HTMLDivElement | null>(null);
@@ -275,33 +274,35 @@ export default function App() {
   }, [importFromUrl, toast]);
 
   // ---- Navigation ----------------------------------------------------------
+  /** The card in the box a recipe turns from and back to. */
+  const tileFor = (id: string | null) => (id ? listScroll.current?.querySelector<HTMLElement>(`[data-tile="${CSS.escape(id)}"]`) : null);
+  // The box stays live under a recipe (hiding it and showing it again is slow), so the keys
+  // are kept on the recipe: Tab wraps around inside it, and opening one starts at its top.
+  const wrapFocus = (toLast: boolean) => {
+    const controls = [...document.querySelectorAll<HTMLElement>("[data-detail] :is(button:not(:disabled), input, textarea, select, a[href])")];
+    controls.filter((el) => el.getClientRects().length).at(toLast ? -1 : 0)?.focus({ preventScroll: true });
+  };
+  useLayoutEffect(() => {
+    if (onCard) document.querySelector<HTMLElement>("[data-detail] main header button")?.focus({ preventScroll: true });
+  }, [onCard]);
   const openRecipe = async (id: string) => {
-    listScrollTop.current = listScroll.current?.scrollTop ?? 0;
-    // Name the card first, then read the recipe, so the page can be drawn whole the
-    // moment the card starts turning into it.
-    flushSync(() => setLastOpened(id));
+    lastOpened.current = id;
     const recipe = await api.getRecipe(id);
-    turnPage(() => {
+    turnPage(tileFor(id), true, () => {
       setPreloaded(recipe);
       setView({ name: "recipe", id });
     });
   };
-  const backToList = () => turnPage(() => setView({ name: "list" }));
+  const backToList = () => turnPage(tileFor(lastOpened.current), false, () => setView({ name: "list" }));
 
   useEffect(() => {
-    if (view.name === "recipe") setLastOpened(view.id);
-  }, [view]);
-  // Before the page-turn captures the list, so it lands where she left it. Hiding the list
-  // while a recipe was open lost its place.
-  useLayoutEffect(() => {
-    if (view.name === "list" && listScroll.current) listScroll.current.scrollTop = listScrollTop.current;
+    if (view.name === "recipe") lastOpened.current = view.id;
   }, [view]);
 
   const changeFilters = (f: Filters) => {
     setFilters(f);
-    listScrollTop.current = 0;
+    listScroll.current?.scrollTo(0, 0);
     if (view.name !== "list") setView({ name: "list" });
-    else listScroll.current?.scrollTo(0, 0);
   };
 
   useEffect(() => {
@@ -321,7 +322,7 @@ export default function App() {
       } else if (mod && e.key.toLowerCase() === "n") {
         e.preventDefault();
         setAddOpen(true);
-      } else if (e.key === "Escape" && view.name === "recipe" && !document.querySelector("dialog[open], [aria-modal='true']")) {
+      } else if (e.key === "Escape" && view.name === "recipe" && !document.querySelector("dialog[open], [aria-modal='true']:not([data-detail])")) {
         // Escape closes whatever is over the recipe (a dialog, cooking mode) before the recipe itself.
         backToList();
       } else if (e.key === "Escape" && view.name === "list" && document.activeElement === searchRef.current && filters.query) {
@@ -355,7 +356,7 @@ export default function App() {
 
   return (
     <div className="flex h-full print:block print:h-auto">
-      {!alone && !tucked && sidebar({ sheetRef: sheetMode ? setSheetSlot : undefined })}
+      {roomy && sidebar()}
       {tucked && menuOpen && (
         // Kept open while she picks filters; Escape, the page, or the button puts it away.
         <>
@@ -364,62 +365,73 @@ export default function App() {
         </>
       )}
 
-      {/* The sheet the cards lie on. The views scroll over it, so it never repaints. */}
-      <main className="paper-sheet min-w-0 flex-1">
-        {/* The box stays built, hidden, while a recipe is open, so coming back doesn't
-            build hundreds of cards again. */}
-        <Activity mode={view.name === "list" ? "visible" : "hidden"}>
-          <LibraryView
-            library={library}
-            results={results}
-            filters={filters}
-            searching={searching}
-            searchRef={searchRef}
-            scrollRef={listScroll}
-            active={lastOpened}
-            onFiltersChange={changeFilters}
-            onSortChange={(sort) => setFilters({ ...filters, sort })}
-            onOpen={openRecipe}
-            onToggleFavorite={toggleFavorite}
-            onAdd={() => setAddOpen(true)}
-            onExtensionHelp={() => setSettingsTab("extension")}
-            menu={tucked ? { open: menuOpen, toggle: () => setMenuOpen((o) => !o) } : null}
-          />
-        </Activity>
-
-        {view.name === "recipe" && (
-          <RecipeView
-            id={view.id}
-            initial={preloaded}
-            refreshKey={refreshKey}
-            allTags={tags}
-            tagging={tagging.has(view.id)}
-            sheetSlot={sheetMode ? sheetSlot : null}
-            alone={alone}
-            onBack={backToList}
-            onEdit={() => setView({ name: "edit", id: view.id, from: view })}
-            onDeleted={async () => {
-              await reload();
-              backToList();
-            }}
-            onChanged={reload}
-          />
-        )}
-
-        {view.name === "edit" && (
-          <RecipeEditor
-            id={view.id}
-            allTags={tags}
-            sheetSlot={sheetMode ? sheetSlot : null}
-            alone={alone}
-            onCancel={() => setView(view.from)}
-            onSaved={async (id) => {
-              await refresh();
-              setView({ name: "recipe", id });
-            }}
-          />
-        )}
+      {/* The sheet the cards lie on. The box scrolls over it, so it never repaints. */}
+      <main className={cx("paper-sheet min-w-0 flex-1", onCard && "print:hidden")}>
+        <LibraryView
+          library={library}
+          results={results}
+          filters={filters}
+          searching={searching}
+          searchRef={searchRef}
+          scrollRef={listScroll}
+          onFiltersChange={changeFilters}
+          onSortChange={(sort) => setFilters({ ...filters, sort })}
+          onOpen={openRecipe}
+          onToggleFavorite={toggleFavorite}
+          onAdd={() => setAddOpen(true)}
+          onExtensionHelp={() => setSettingsTab("extension")}
+          menu={!roomy ? { open: menuOpen, toggle: () => setMenuOpen((o) => !o) } : null}
+        />
       </main>
+      {/* A recipe or the editor lies over the box, which stays as it was underneath. */}
+      {onCard && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={view.name === "edit" ? "Recipe editor" : "Recipe"}
+          data-detail
+          className="fixed inset-0 z-20 flex print:static print:block"
+        >
+          <span tabIndex={0} onFocus={() => wrapFocus(true)} />
+          {sheetMode && sidebar({ sheetRef: setSheetSlot })}
+          <main className="relative min-w-0 flex-1 print:static">
+            <div data-paper className="paper-sheet absolute inset-0" />
+            {view.name === "recipe" && (
+              <RecipeView
+                id={view.id}
+                initial={preloaded}
+                refreshKey={refreshKey}
+                allTags={tags}
+                tagging={tagging.has(view.id)}
+                sheetSlot={sheetMode ? sheetSlot : null}
+                alone={alone}
+                onBack={backToList}
+                onEdit={() => setView({ name: "edit", id: view.id, from: view })}
+                onDeleted={async () => {
+                  await reload();
+                  backToList();
+                }}
+                onChanged={reload}
+              />
+            )}
+
+            {view.name === "edit" && (
+              <RecipeEditor
+                id={view.id}
+                allTags={tags}
+                sheetSlot={sheetMode ? sheetSlot : null}
+                alone={alone}
+                onCancel={() => setView(view.from)}
+                onSaved={async (id) => {
+                  await refresh();
+                  setView({ name: "recipe", id });
+                }}
+              />
+            )}
+          </main>
+          <span tabIndex={0} onFocus={() => wrapFocus(false)} />
+        </div>
+      )}
 
       <AddRecipeDialog
         open={addOpen}
