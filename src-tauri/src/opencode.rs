@@ -114,6 +114,40 @@ pub async fn version(binary: &Path) -> Option<String> {
     (!version.is_empty()).then_some(version)
 }
 
+/// opencode marks a session while a turn runs and clears the mark when the turn ends. A job
+/// stopped mid-turn (timed out, or ended early by a tool) is killed and keeps the mark, and the
+/// next start of the user's background opencode service would run every marked session again,
+/// with no app to take its tool calls. The jobs' sessions are in the user's opencode database,
+/// so this clears the marks on the sandbox's sessions when it's dropped, after the job's process:
+/// the same write opencode makes when a turn ends.
+struct ReleaseResume(PathBuf);
+
+impl Drop for ReleaseResume {
+    fn drop(&mut self) {
+        let data = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
+        let name = std::env::var_os("OPENCODE_DB").unwrap_or_else(|| "opencode.db".into());
+        if let Some(data) = data {
+            release_resume(&data.join("opencode").join(name), &self.0);
+        }
+    }
+}
+
+fn release_resume(db: &Path, directory: &Path) {
+    if !db.is_file() {
+        return;
+    }
+    // An opencode without the mark, or a database that can't be opened: nothing to clear.
+    let Ok(conn) = rusqlite::Connection::open(db) else { return };
+    let _ = conn.busy_timeout(Duration::from_secs(10));
+    let _ = conn.execute(
+        "UPDATE session_v2 SET time_suspended = NULL, resume_attempts = 0 \
+         WHERE time_suspended IS NOT NULL AND directory = ?1",
+        [directory.to_string_lossy()],
+    );
+}
+
 /// Runs a job to the end and returns the model's closing words. Results arrive
 /// through the job's tools, not this text. A tool answer can end the job early
 /// through `end`; opencode is then stopped and the closing words are empty.
@@ -131,6 +165,8 @@ pub async fn run(data_dir: &Path, job: &Job, tools: &[ToolDef], end: Arc<Notify>
     };
     let _turn = ONE_AT_A_TIME.lock().await;
 
+    // Declared before the child, so it's dropped after the child is killed.
+    let _release = ReleaseResume(sandbox.clone());
     let mut child = Command::new(binary)
         // --standalone runs a private server instead of the shared background
         // service, so the job reads this config and killing this process on
@@ -198,5 +234,35 @@ pub async fn run(data_dir: &Path, job: &Job, tools: &[ToolDef], end: Arc<Notify>
                 format!("opencode failed ({code}): {detail}")
             }
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_resume_clears_only_the_sandboxs_marks() {
+        let dir = std::env::temp_dir().join(format!("recipebox-release-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("opencode.db");
+        release_resume(&db, Path::new("/sandbox")); // no database: nothing to do
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT, directory TEXT, time_suspended INTEGER, resume_attempts INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO session_v2 VALUES ('job', '/sandbox', 1764000000000, 2), ('theirs', '/elsewhere', 1764000000000, 1);",
+        )
+        .unwrap();
+        release_resume(&db, Path::new("/sandbox"));
+        let mark = |id: &str| -> (Option<i64>, i64) {
+            conn.query_row("SELECT time_suspended, resume_attempts FROM session_v2 WHERE id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap()
+        };
+        assert_eq!(mark("job"), (None, 0));
+        assert_eq!(mark("theirs"), (Some(1764000000000), 1));
+        drop(conn);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
