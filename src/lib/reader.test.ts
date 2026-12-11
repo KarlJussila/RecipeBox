@@ -133,6 +133,20 @@ test("checks one bucket at a time in full, with every line that isn't in another
   ]);
 });
 
+test("shows the name's line in the bucket it was put in, though the recipe leaves it out", async () => {
+  model([
+    ["put_lines", { bucket: "description", lines: "1-2" }],
+    ["set_recipe_details", { name: "Grandma's Cream Pie" }],
+    ["check_bucket", { bucket: "description" }],
+    ...pie().slice(1, 3),
+  ]);
+  const reading = await readPage(llm, PAGE, null, null);
+  expect(bridge.replies[2].text).toBe(
+    "In description:\nline 1: My grandmother made this every Sunday, and the crust is the best part.\nline 2: ## Grandma's Cream Pie (a heading)",
+  );
+  expect(reading?.descriptionLines).toEqual([0]);
+});
+
 test("sets a bucket to exactly the lines put, taking them out of any other", async () => {
   const page = "Cake\n- 1 cup flour\n- 1 egg\n1. Mix.\n1. Bake.\nLet cool before frosting.\nPosted by Nettie";
   model([

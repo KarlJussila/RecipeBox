@@ -162,15 +162,13 @@ export async function readPage(
   /** The lines in one bucket, in full. Unused is every line of page.md that isn't in another bucket. */
   const checkBucket = ({ bucket }: { bucket: Bucket }) => {
     if (!(BUCKETS as readonly string[]).includes(bucket)) throw unknownBucket(bucket, BUCKETS);
-    const { titleLine, quotes: kept } = build();
+    const { quotes: kept } = build();
     const line = (i: number, text = lines[i]) => `line ${i + 1}: ${text}`;
     if (bucket === "unused") {
       const rows = lines.flatMap((_, i) => (owner.has(i) ? [] : [line(i)]));
       return rows.length === 0 ? say("check: empty", { bucket }) : say("check", { bucket, lines: rows.join("\n") });
     }
-    const rows = inPart(bucket)
-      .filter((i) => i !== titleLine)
-      .map((i) => ({ i, text: line(i) + (heads(i, bucket) ? ` ${say("put: heading")}` : "") }));
+    const rows = inPart(bucket).map((i) => ({ i, text: line(i) + (heads(i, bucket) ? ` ${say("put: heading")}` : "") }));
     if (bucket === "ingredients") rows.push(...kept.map((q) => ({ i: q.line, text: `${line(q.line, q.text)} ${say("in a sentence")}` })));
     rows.sort((x, y) => x.i - y.i);
     return rows.length === 0 ? say("check: empty", { bucket }) : say("check", { bucket, lines: rows.map((r) => r.text).join("\n") });
