@@ -220,6 +220,37 @@ function score(reading: Reading | null, labels: (string[] | "*" | null)[], part:
 
 // ---------------------------------------------------------------------------
 
+/**
+ * Checks the page text the reader gets, without a model: how many lines each page has, and
+ * which labeled recipe lines (anything but "other") it no longer has, as when a cleanup rule
+ * drops too much. Writes the result to RB_CLEANUP's file to compare runs, and each page's
+ * text to a folder of the same name.
+ *
+ *   RB_CLEANUP=~/rb-lab/app-eval/cleanup-before.json npx vitest run src/lib/reader.eval.test.ts
+ */
+describe.runIf(process.env.RB_CLEANUP)("page text of labeled pages", () => {
+  test("keeps every labeled recipe line", () => {
+    const file = process.env.RB_CLEANUP!.replace(/^~/, homedir());
+    // Each page's text, numbered as the model sees it, beside the file.
+    const texts = file.replace(/\.json$/, "");
+    const result: Record<string, { lines: number; missing: string[] }> = {};
+    for (const [name, page] of labeledPages()) {
+      const url = readFileSync(join(page.dir, "url.txt"), "utf8").trim();
+      const { doc } = extractFromHtml(decode(readFileSync(join(page.dir, "page.html"))), url);
+      const lines = readablePage(doc).text.split("\n").filter((l) => l.trim());
+      const have = new Set(lines.map(norm));
+      const missing = Object.entries(page.labels)
+        .filter(([, tags]) => tags !== "*" && tags.some((t) => t !== "other"))
+        .map(([key]) => key.replace(/#\d+$/, ""))
+        .filter((key) => key && !have.has(key));
+      result[name] = { lines: lines.length, missing: [...new Set(missing)] };
+      mkdirSync(texts, { recursive: true });
+      writeFileSync(join(texts, `${name}.md`), lines.map((l, i) => `${i + 1}: ${l}`).join("\n") + "\n");
+    }
+    writeFileSync(file, JSON.stringify(result, null, 1));
+  }, 120_000);
+});
+
 describe.runIf(process.env.RB_EVAL)("reading labeled pages", () => {
   test("reads each page's first recipe", async () => {
     mkdirSync(OUT, { recursive: true });

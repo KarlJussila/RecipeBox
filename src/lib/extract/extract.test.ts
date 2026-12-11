@@ -268,6 +268,17 @@ describe("readableText", () => {
     expect(page.links).toEqual([[], ["Soft Sugar Cookies"], ["Apple Pie Cookies", "More"], []]);
   });
 
+  test("drops a site's menus and furniture, but keeps the recipe's own lines", () => {
+    const menu = '<ul><li><a href="/">Home</a></li><li><a href="/a">Soups</a></li><li><a href="/b">Cakes</a></li></ul>';
+    const doc = new DOMParser().parseFromString(
+      `<head><title>Lemon Pound Cake | My Blog</title></head><body>${menu}<p><a href="/lemon">Lemon Pound Cake</a></p>` +
+        '<p>Click photo to enlarge</p><ul><li>1 cup <a href="/shop">flour</a></li><li><a href="/shop">Lemon zest</a></li><li>2 eggs</li></ul>' +
+        `<p>Bake an hour.</p><p>Posted by Ann at 9:00 AM</p><p><a href="/next">Older Post</a></p>${menu}</body>`,
+      "text/html",
+    );
+    expect(readablePage(doc).text).toBe("Lemon Pound Cake\n- 1 cup flour\n- Lemon zest\n- 2 eggs\nBake an hour.");
+  });
+
   test("marks a line that's all bold or underlined, but not one that only starts that way", () => {
     expect(text("<p><u>For the apples</u><br>6 apples</p><p><b>Do ahead:</b> Cover it.</p>")).toBe(
       "**For the apples**\n6 apples\nDo ahead: Cover it.",

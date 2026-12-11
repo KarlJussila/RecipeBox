@@ -1,6 +1,7 @@
 import { dropFiller, tidyNotes } from "../steps";
 import type { RecipeDraft, Section } from "../types";
 import { draftFromSchema, findRecipes, parseJsonLd, type PageMeta } from "./schema";
+import { flat } from "../page-lines";
 import { cleanLine, cleanText } from "./text";
 
 export interface Extraction {
@@ -354,6 +355,60 @@ function collect(node: Node, out: Lines, emphasized: boolean, preformatted = fal
 const headingLevel = (line: string) => /^(#+) /.exec(line)?.[1].length ?? null;
 
 /** A page's readable text, and the link texts on each of its lines. */
+/**
+ * Lines that are a site's furniture rather than anything a page says: the whole line is a
+ * common button, link, or byline. Written from what sites in general put around a post, not
+ * from any one page.
+ */
+const FILLER = new RegExp(
+  "^(?:" +
+    [
+      "print(?: this)?(?: recipe| page| article)?", "email(?: (?:this|a friend|to a friend|recipe))?", "share(?: this| on \\w+| recipe)?",
+      "pin(?: it| recipe)?", "tweet", "save(?: recipe| to \\w+)?", "jump to (?:recipe|comments?)", "skip to (?:content|main content|recipe)",
+      "click (?:photo|image|picture|here) to (?:enlarge|zoom)", "(?:leave|post|add|write) a (?:comment|reply|review)", "reply",
+      "read more", "continue reading", "(?:newer|older|next|previous) (?:post|entry|article|recipe)s?", "home", "back to top",
+      "scroll to top", "menu", "search", "subscribe.*", "sign (?:up|in).*", "log ?(?:in|out)", "advertisement", "sponsored(?: content)?",
+      "related (?:posts|recipes|articles)", "you (?:may|might) also like.*", "(?:rate|review) this recipe", "\\d+ comments?",
+      "no comments.*", "permalink", "(?:©|copyright).*", "all rights reserved.*", "privacy policy", "terms (?:of use|of service|and conditions)",
+      "follow (?:us|me).*", "facebook", "twitter", "pinterest", "instagram", "youtube", "powered by .+", "posted by .+", "labels?: .+",
+      "tags?: .+", "filed under:? .+", "categor(?:y|ies): .+", "(?:prev|next)",
+    ].join("|") +
+    ")[.!:]?$",
+  "i",
+);
+
+/** What's left of a line besides its links: separators and list markers don't count. */
+const unlinked = (line: string, links: string[]) =>
+  links.reduce((rest, text) => rest.replace(flat(text), " "), flat(line)).replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * The lines, by position, that are a site's menus and furniture: runs of three or more lines that
+ * are all link, filler lines anywhere, and lone all-link lines before the page's first line of
+ * text or after its last. A heading, or a line naming the page's title, always stays, so a
+ * recipe's name linked to its own page is kept.
+ */
+function boilerplate(page: { line: string; links: string[] }[], title: string): Set<number> {
+  const keep = (k: number) => {
+    const line = flat(page[k].line);
+    return headingLevel(page[k].line) !== null || (line.length >= 12 && title.length >= 12 && (title.includes(line) || line.includes(title)));
+  };
+  const allLink = page.map(({ line, links }) => links.length > 0 && unlinked(line, links) === "");
+  const drop = new Set<number>();
+  for (let k = 0; k < page.length; ) {
+    let end = k;
+    while (end < page.length && allLink[end]) end++;
+    if (end - k >= 3) for (let j = k; j < end; j++) if (!keep(j)) drop.add(j);
+    k = Math.max(end, k + 1);
+  }
+  page.forEach(({ line }, k) => {
+    if (FILLER.test(flat(line)) && !keep(k)) drop.add(k);
+  });
+  const edge = (k: number) => drop.has(k) || !page[k].line.trim() || (allLink[k] && !keep(k));
+  for (let k = 0; k < page.length && edge(k); k++) drop.add(k);
+  for (let k = page.length - 1; k >= 0 && edge(k); k--) drop.add(k);
+  return drop;
+}
+
 export interface ReadablePage {
   text: string;
   /** Each line's link texts, like the name of another recipe in a list of them. */
@@ -382,12 +437,15 @@ export function readablePage(doc: Document, limit = 60_000): ReadablePage {
   out.end();
   out.unfoldColumns();
   // A heading with nothing under it, like "Video" over a removed player, is left over.
-  const kept = out.lines.flatMap((line, i, all) => {
+  let kept = out.lines.flatMap((line, i, all) => {
     const level = headingLevel(line);
     const next = all[i + 1];
     const nextLevel = next === undefined ? 0 : headingLevel(next);
     return level === null || nextLevel === null || nextLevel > level ? [i] : [];
   });
+  const title = flat(pageMeta(doc, null).title ?? "");
+  const dropped = boilerplate(kept.map((i) => ({ line: out.lines[i], links: out.links[i] ?? [] })), title);
+  kept = kept.filter((_, k) => !dropped.has(k));
   const text = kept.map((i) => out.lines[i]).join("\n").slice(0, limit);
   const count = text.split("\n").length;
   return { text, links: kept.slice(0, count).map((i) => out.links[i]) };
