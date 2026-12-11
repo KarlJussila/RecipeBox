@@ -1,0 +1,11 @@
+# Working in this repo
+
+- Nothing is deployed. Edit the schema in `db.rs` in place; no migrations, backfills, or `SCHEMA_VERSION` bumps.
+- WebKitGTK on Linux can deadlock or flash when compositing layers come and go in the recipe grid. Keep
+  `backdrop-filter`, `will-change`, and animated `transform` or `opacity` out of grid cards, or hold them still
+  while scrolling.
+- Test model behaviour through opencode the way the app runs it, not with direct requests to the model server.
+- Before a benchmark, match the app's real settings (reasoning, sampling, context, KV cache) and the model card's
+  sampling, and state them in the report.
+- Run one pass on the pages that recently failed (`RB_PAGES`) before any full benchmark. To split a run across
+  machines, give both the full page list and the same fresh `RB_QUEUE` folder.
