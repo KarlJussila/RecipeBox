@@ -2,21 +2,21 @@
 //
 // The model reads the page from a file, page.md, and sorts the first recipe on it into
 // the buckets Recipe Box keeps a recipe in: its ingredients, steps, notes, and
-// description, with every other line left in unused. It sorts by line numbers, so
-// what's kept is the page's own text. Putting a line in a bucket takes it out of the
-// one it was in, so a mistake is fixed by putting the line where it belongs. Each put's
-// result shows what it moved, and `check_bucket` shows the lines in a bucket, so the
-// model can check its work.
-// A call that can't be used is sent back to fix.
+// description, with every other line left unused. It sorts by line numbers, so what's
+// kept is the page's own text. Each `put_lines` sets one bucket to exactly the lines
+// given, taking them out of any other bucket, so a mistake is fixed by putting the
+// bucket again. `add_ingredient` copies an ingredient named inside a sentence, and
+// `check_bucket` shows a bucket's lines. The job ends when the model's turn does.
+// A call that can't be used is sent back to fix, but never the same name or words twice:
+// a model that sends them again means them, and they're kept as given.
 //
-// The model reads its instructions from .opencode/agent/recipebox-reader.md and the
-// recipe-buckets skill, its tools from .opencode/plugin/recipebox.ts, and the messages
-// from .opencode/messages/reader.md.
+// The model reads its instructions from .opencode/agent/recipebox-reader.md, its tools
+// from .opencode/plugin/recipebox.ts, and the messages from .opencode/messages/reader.md.
 
 import type { LlmSettings } from "./api";
 import { runJob, tool, type ToolReply } from "./llm";
 import { reader as say } from "./messages";
-import { PageLines, flat } from "./page-lines";
+import { PageLines, flat, type Match } from "./page-lines";
 import type { ReadablePage } from "./extract/page";
 import { servingsFrom } from "./extract/text";
 import { layOut } from "./layout";
@@ -52,8 +52,12 @@ interface Details {
   totalMinutes?: number | null;
 }
 
-/** Puts and checks a job may make before Recipe Box keeps the recipe as it is. */
+/** Calls a job may make before Recipe Box keeps the recipe as it is. */
 const MOST_CALLS = 30;
+/** How alike a model's words must be to the page's to be taken as a slip in copying them, unless only one letter is off. */
+const NEAR = 0.85;
+/** How many of a line's words a reply shows. */
+const SHOWN_WORDS = 8;
 
 /** A line that's no part of the recipe's ingredients or steps, though it sits among them: a yield, servings, or a link. */
 const aside = (line: string) => /^(?:yield|makes|serves|servings?|serving size)\b|^<?https?:\/\/\S+>?$/.test(flat(line));
@@ -78,6 +82,7 @@ export async function readPage(
   { links = [] as string[][] } = {},
 ): Promise<Reading | null> {
   const page = new PageLines(pageText.split("\n").filter((line) => line.trim()));
+  const titlePage = new PageLines(title ? [title] : []);
   const { lines } = page;
   // The model reads the page from page.md, where line n is lines[n - 1], and sorts by line numbers.
   const file = lines.join("\n") + "\n";
@@ -87,8 +92,13 @@ export async function readPage(
   const owner = new Map<number, Part>();
   let quotes: Quote[] = [];
   const details: Details = {};
-  let finished = false;
+  /** Names and quoted words sent back or corrected once, as flat text, so a second try is kept as given. */
+  const insisted = new Set<string>();
   let calls = 0;
+  let ended = false;
+
+  const inPart = (part: Part) => [...owner].filter(([, p]) => p === part).map(([i]) => i);
+  const firstIngredient = () => Math.min(...inPart("ingredients"));
 
   /**
    * The line the recipe's name is on: of the lines that are mostly the name, the last one before
@@ -119,11 +129,11 @@ export async function readPage(
     return owner.get(i - 1) === part && owner.get(i + 1) === part;
   };
 
-  /** Where each part's items are, from the buckets, as layOut and the eval take them. */
+  /** Where each part's items are, from the buckets, as layOut and the eval take them. The name's line is in none. */
   const build = () => {
     const titleLine = nameLine();
     const items = (part: Part) =>
-      [...owner].filter(([i, p]) => p === part && i !== titleLine && !heads(i, part)).map(([i]) => i).sort((a, b) => a - b);
+      inPart(part).filter((i) => i !== titleLine && !heads(i, part)).sort((a, b) => a - b);
     const ingredientLines = items("ingredients");
     const stepLines = items("steps");
     const tipLines = items("notes");
@@ -143,18 +153,28 @@ export async function readPage(
       total: minutes(details.totalMinutes),
     });
 
-  /** The lines in one bucket. Unused is every line of page.md that isn't in another bucket. */
+  /** A line as a reply shows it: its number and its first few words. */
+  const shown = (i: number, note: string | null = null) => {
+    const words = lines[i].trim().split(/\s+/);
+    const text = words.length > SHOWN_WORDS ? `${words.slice(0, SHOWN_WORDS).join(" ")} …` : words.join(" ");
+    return `line ${i + 1}: ${text}${note ? ` ${note}` : ""}`;
+  };
+
+  const unknownBucket = (bucket: unknown, buckets: readonly string[]) =>
+    new Error(say("bucket: unknown", { bucket: String(bucket), buckets: buckets.join(", ") }));
+
+  /** The lines in one bucket, in full. Unused is every line of page.md that isn't in another bucket. */
   const checkBucket = ({ bucket }: { bucket: Bucket }) => {
-    if (!(BUCKETS as readonly string[]).includes(bucket)) throw new Error(say("bucket: unknown", { bucket: String(bucket), buckets: BUCKETS.join(", ") }));
+    if (!(BUCKETS as readonly string[]).includes(bucket)) throw unknownBucket(bucket, BUCKETS);
     const { titleLine, quotes: kept } = build();
     const line = (i: number, text = lines[i]) => `line ${i + 1}: ${text}`;
     if (bucket === "unused") {
       const rows = lines.flatMap((_, i) => (owner.has(i) ? [] : [line(i)]));
       return rows.length === 0 ? say("check: empty", { bucket }) : say("check", { bucket, lines: rows.join("\n") });
     }
-    const rows = [...owner]
-      .filter(([i, p]) => p === bucket && i !== titleLine)
-      .map(([i]) => ({ i, text: line(i) + (heads(i, bucket) ? ` ${say("put: heading")}` : "") }));
+    const rows = inPart(bucket)
+      .filter((i) => i !== titleLine)
+      .map((i) => ({ i, text: line(i) + (heads(i, bucket) ? ` ${say("put: heading")}` : "") }));
     if (bucket === "ingredients") rows.push(...kept.map((q) => ({ i: q.line, text: `${line(q.line, q.text)} ${say("in a sentence")}` })));
     rows.sort((x, y) => x.i - y.i);
     return rows.length === 0 ? say("check: empty", { bucket }) : say("check", { bucket, lines: rows.map((r) => r.text).join("\n") });
@@ -163,13 +183,14 @@ export async function readPage(
   /** Ends the job once it's made too many calls, so a model stuck repeating itself stops. */
   const spent = (): ToolReply | null => {
     if (++calls <= MOST_CALLS) return null;
-    finished = true;
+    ended = true;
     return { text: say("kept as is"), endJob: true };
   };
 
-  /** Line numbers from the model, like "8-9, 17-19, 24", as indexes into the page's lines. */
+  /** Line numbers from the model, like "8-9, 17-19, 24", as indexes into the page's lines. "none" is no lines. */
   const parse = (given: string): number[] => {
     const raw = String(given ?? "");
+    if (/^\s*(?:none|nothing|-)?\s*$/i.test(raw)) return [];
     const tokens = raw
       .replace(/\blines?\b/gi, " ")
       .replace(/\s*(?:-|–|—|\bto\b)\s*/g, "-")
@@ -188,6 +209,23 @@ export async function readPage(
     return [...out].sort((x, y) => x - y);
   };
 
+  /**
+   * Words the model copied from `where`, as the page writes them: the model's own when the page
+   * has them, the page's when the model's are a near copy, and the model's again when it sends
+   * the same words after they were sent back or corrected. Otherwise throws `refuse`, with the
+   * page's closest words.
+   */
+  const copied = (words: string, where: { from: PageLines; label: (m: Match) => string }[], key: string, refuse: (closest: string) => string) => {
+    const known = insisted.has(key);
+    insisted.add(key);
+    if (known || where.some(({ from }) => from.mentions(words).length > 0)) return { text: words, corrected: false };
+    const matches = where
+      .flatMap(({ from, label }) => from.closest(words).map((m) => ({ ...m, label: label(m) })))
+      .sort((a, b) => b.likeness - a.likeness);
+    if (matches[0] && (matches[0].likeness >= NEAR || matches[0].edits <= 1)) return { text: matches[0].text, corrected: true };
+    throw new Error(refuse(matches.slice(0, 3).map((m) => m.label).join("\n")));
+  };
+
   /** Whether the page shows a name only as a line that's nearly all link, like "Source: <a>Soft Sugar Cookies</a>". */
   const onlyLinked = (name: string) => {
     const q = flat(name);
@@ -200,90 +238,122 @@ export async function readPage(
     const mentions = page.mentions(name);
     return mentions.length > 0 && mentions.every(linked) && !flat(title ?? "").includes(q);
   };
-  const state = () => JSON.stringify([[...owner].sort((a, b) => a[0] - b[0]), quotes]);
 
-  const put = ({ bucket, lines: given, words = [] }: { bucket: Bucket; lines?: string; words?: { line: number; words: string }[] }) => {
-    if (!(BUCKETS as readonly string[]).includes(bucket)) throw new Error(say("bucket: unknown", { bucket: String(bucket), buckets: BUCKETS.join(", ") }));
-    // Every put counts, refused or not.
+  const put = ({ bucket, lines: given }: { bucket: Bucket; lines?: string }) => {
+    if (!(BUCKETS as readonly string[]).includes(bucket)) throw unknownBucket(bucket, BUCKETS);
+    // Every call counts, refused or not.
     const over = spent();
     if (over) return over;
-    // The name comes first, so a page whose recipe gets sorted is never left without one.
-    if (!details.name) throw new Error(say("no name"));
-    if (words.length > 0 && bucket !== "ingredients") throw new Error(say("words: not ingredients"));
-    const indexes = given === undefined || String(given).trim() === "" ? [] : parse(given);
-    if (indexes.length === 0 && words.length === 0) throw new Error(say("lines: unreadable", { lines: "" }));
-    const found = words.map(({ line: n, words: w }) => {
-      const [i] = parse(String(n));
-      if (!flat(lines[i]).includes(flat(w))) throw new Error(say("words not on the line", { words: w, line: `line ${i + 1}: ${lines[i]}` }));
-      return { line: i, text: w.trim() };
-    });
+    const indexes = parse(given ?? "");
 
-    // The recipe's name stays out of every bucket, yields and links stay out of the ingredients and steps,
-    // and the description ends where the ingredients begin.
-    const titleLine = nameLine();
-    const firstIngredient = Math.min(...[...owner].filter(([, p]) => p === "ingredients").map(([i]) => i));
+    if (bucket === "unused") {
+      const taken = indexes.filter((i) => owner.has(i));
+      if (taken.length === 0) return say("unused: already", { lines: numbers(indexes) || "-" });
+      const from = new Map<Part, number[]>();
+      for (const i of taken) from.set(owner.get(i)!, [...(from.get(owner.get(i)!) ?? []), i]);
+      for (const i of taken) owner.delete(i);
+      return [...from].map(([part, moved]) => say("taken", { from: part, lines: numbers(moved) })).join("\n");
+    }
+
+    // Yields and links stay out of the ingredients and steps, and the description ends where the ingredients begin.
     const why = (i: number) =>
-      bucket === "unused" ? null
-      : i === titleLine ? "put: name"
-      : (bucket === "ingredients" || bucket === "steps") && aside(lines[i]) ? "put: aside"
-      : bucket === "description" && i > firstIngredient ? "put: below the ingredients"
+      (bucket === "ingredients" || bucket === "steps") && aside(lines[i]) ? "put: aside"
+      : bucket === "description" && i > firstIngredient() ? "put: below the ingredients"
       : null;
     const left = indexes.filter((i) => why(i) !== null);
-    const moving = indexes.filter((i) => !left.includes(i));
-    const line = (i: number) => `line ${i + 1}: ${lines[i]}${why(i) ? ` ${say(why(i)!)}` : ""}`;
-    if (moving.length === 0 && found.length === 0) throw new Error(say("put: left out", { bucket, lines: left.map(line).join("\n") }));
+    const lineFor = (i: number) => shown(i, say(why(i)!));
+    if (indexes.length > 0 && left.length === indexes.length) throw new Error(say("put: left out", { bucket, lines: left.map(lineFor).join("\n") }));
+    const wanted = indexes.filter((i) => !left.includes(i));
+    const before = inPart(bucket);
+    if (before.length === wanted.length && wanted.every((i) => owner.get(i) === bucket)) {
+      return wanted.length === 0 ? say("put: empty", { bucket }) : say("put: already", { bucket, lines: numbers(wanted) });
+    }
 
-    const before = state();
+    const dropped = before.filter((i) => !wanted.includes(i));
+    for (const i of dropped) owner.delete(i);
     const took = new Map<Part, number[]>();
-    for (const i of moving) {
+    for (const i of wanted) {
       const from = owner.get(i);
       if (from && from !== bucket) took.set(from, [...(took.get(from) ?? []), i]);
-      if (bucket === "unused") owner.delete(i);
-      else owner.set(i, bucket);
+      owner.set(i, bucket);
     }
-    for (const i of left) if (why(i) === "put: aside") owner.delete(i);
-    // A line put in the ingredients whole drops the words copied from it; words copied from a line replace those before.
-    const whole = new Set(bucket === "ingredients" ? moving : []);
-    quotes = [...quotes.filter((q) => !whole.has(q.line) && !found.some((f) => f.line === q.line)), ...found];
-    if (state() === before) return say("put: already", { bucket, lines: numbers([...indexes, ...found.map((q) => q.line)]) });
+    // A line put in the ingredients whole drops the words copied from it.
+    if (bucket === "ingredients") quotes = quotes.filter((q) => !wanted.includes(q.line));
+    // Ingredients that now start above some of the description take those lines out of it.
+    const below = bucket === "ingredients" ? inPart("description").filter((i) => i > firstIngredient()) : [];
+    for (const i of below) owner.delete(i);
 
-    const listed = [
-      ...indexes.map((i) => ({ i, text: why(i) || bucket === "unused" || !heads(i, bucket) ? line(i) : `${line(i)} ${say("put: heading")}` })),
-      ...found.map((q) => ({ i: q.line, text: `line ${q.line + 1}: ${q.text} ${say("in a sentence")}` })),
-    ].sort((a, b) => a.i - b.i);
-    const parts = [say("put", { bucket, lines: listed.map((l) => l.text).join("\n") })];
-    for (const [from, moved] of took) parts.push(say("moved", { from, bucket, lines: numbers(moved) }));
+    const parts = [
+      wanted.length === 0
+        ? say("put: empty", { bucket })
+        : say("put", { bucket, numbers: numbers(wanted), lines: wanted.map((i) => shown(i, heads(i, bucket) ? say("put: heading") : null)).join("\n") }),
+    ];
+    if (left.length > 0) parts.push(say("left out", { lines: left.map(lineFor).join("\n") }));
+    for (const [from, moved] of took) parts.push(say("taken", { from, lines: numbers(moved) }));
+    if (dropped.length > 0) parts.push(say("dropped", { bucket, lines: numbers(dropped) }));
+    if (below.length > 0) parts.push(say("description: below the ingredients", { lines: numbers(below) }));
     return parts.join("\n\n");
   };
 
+  const add = ({ line: given, text }: { line: number; text: string }) => {
+    const over = spent();
+    if (over) return over;
+    const [i] = parse(String(given ?? ""));
+    if (i === undefined) throw new Error(say("lines: unreadable", { lines: String(given ?? "") }));
+    const words = String(text ?? "").trim();
+    if (!words) throw new Error(say("add: no words"));
+    if (owner.get(i) === "ingredients") return say("add: whole line", { line: String(i + 1) });
+    const found = copied(words, [{ from: new PageLines([lines[i]]), label: (m) => m.text }], `${i}:${flat(words)}`, () =>
+      say("add: not on the line", { words, line: `line ${i + 1}: ${lines[i]}` }),
+    );
+    if (quotes.some((q) => q.line === i && flat(q.text) === flat(found.text))) return say("add: already", { line: String(i + 1), words: found.text });
+    quotes.push({ line: i, text: found.text });
+    return say(found.corrected ? "add: as the page writes it" : "add", { line: String(i + 1), words: found.text });
+  };
+
   const set = (given: Details) => {
+    const over = spent();
+    if (over) return over;
+    let corrected = false;
     if (given.name !== undefined) {
       const name = String(given.name).trim();
-      if (!name || (page.mentions(name).length === 0 && !flat(title ?? "").includes(flat(name)))) throw new Error(say("name: not on the page", { name }));
-      details.name = name;
+      if (!name) throw new Error(say("name: empty"));
+      const where = [
+        { from: page, label: (m: Match) => `line ${m.line + 1}: ${m.text}` },
+        { from: titlePage, label: (m: Match) => say("the page title", { title: m.text }) },
+      ];
+      const found = copied(name, where, `name:${flat(name)}`, (closest) => say("name: not on the page", { name, closest }));
+      details.name = found.text;
+      corrected = found.corrected;
     }
     for (const key of ["servings", "prepMinutes", "cookMinutes", "totalMinutes"] as const) {
       if (given[key] !== undefined) (details as Record<string, unknown>)[key] = given[key];
     }
     let text = say("set", { details: detailsText() });
+    if (corrected) text += `\n\n${say("name: as the page writes it", { name: details.name! })}`;
     if (given.name !== undefined && onlyLinked(details.name!)) text += `\n\n${say("name: only a link", { name: details.name! })}`;
     return text;
   };
 
+  /** What the recipe still lacks to be kept, as the reminder says it. */
+  const missing = () => [
+    ...(details.name ? [] : [say("missing: name")]),
+    ...(inPart("ingredients").length > 0 || inPart("steps").length > 0 || quotes.length > 0 ? [] : [say("missing: parts")]),
+  ];
+
   const tools = [
     tool("put_lines", put),
+    tool("add_ingredient", add),
     tool("set_recipe_details", set),
     tool("check_bucket", (args: { bucket: Bucket }) => spent() ?? checkBucket(args)),
-    tool("finish_recipe", () => {
-      if (!details.name && (owner.size > 0 || quotes.length > 0)) throw new Error(say("no name"));
-      finished = true;
-      return { text: say("done"), endJob: true };
-    }),
   ];
 
   const { session } = await runJob(llm, "recipebox-reader", say("start", { about }).trim(), tools, { files: { "page.md": file } });
-  // A model sometimes stops before it's done; it's told so once, in the same session.
-  if (!finished && session) await runJob(llm, "recipebox-reader", say("not finished"), tools, { files: { "page.md": file }, session });
+  // A model sometimes stops before it's done; it's told what's missing once, in the same session.
+  const lacking = missing();
+  if (!ended && session && lacking.length > 0) {
+    await runJob(llm, "recipebox-reader", say("not finished", { missing: lacking.join(" ") }), tools, { files: { "page.md": file }, session });
+  }
   if (!details.name) return null;
 
   const built = build();

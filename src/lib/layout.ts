@@ -33,6 +33,32 @@ export interface PageLayout {
 /** How far past the recipe's last line unused lines are kept, when no heading comes first. */
 const AFTER = 15;
 
+/** An amount: "2", "1.5", "1/2", "1-2", "1½", "½". */
+const AMOUNT = /^(?:\d+(?:[.,]\d+)?(?:\/\d+)?(?:[-–]\d+(?:[.,]\d+)?(?:\/\d+)?)?|\d*[½⅓⅔¼¾⅛⅜⅝⅞])$/;
+/** Words after which an amount goes on with the same ingredient, as in "1 cup plus 2 tablespoons" or "dissolved in 1/2 cup milk". */
+const JOINS = /^(?:plus|and|or|to|x|by|about|of|with|in|into|per|for|at|from|than|over|under|&|[-–]|\d.*)$/i;
+/** The most words one ingredient of a run-together line has; a line that would need more is prose. */
+const MOST_WORDS = 7;
+
+/**
+ * An ingredient line that holds several ingredients run together, like "1-2 lb. ground beef 2 eggs
+ * 1/2 c. milk", as its ingredients: split before each amount that starts a new one. Any other
+ * line comes back whole.
+ */
+export function splitIngredients(line: string): string[] {
+  const words = line.split(/\s+/).filter(Boolean);
+  if (!AMOUNT.test(words[0] ?? "")) return [line];
+  const pieces: string[][] = [[]];
+  let depth = 0;
+  words.forEach((word, k) => {
+    if (k > 0 && depth === 0 && AMOUNT.test(word) && !JOINS.test(words[k - 1])) pieces.push([]);
+    pieces.at(-1)!.push(word);
+    depth += (word.match(/\(/g) ?? []).length - (word.match(/\)/g) ?? []).length;
+  });
+  if (pieces.length < 2 || pieces.some((p) => p.length < 2 || p.length > MOST_WORDS)) return [line];
+  return pieces.map((p) => p.join(" "));
+}
+
 export function layOut(page: PageLines): PageLayout {
   const { lines, titleLine } = page;
   const items = (indexes: number[]) => [...indexes].sort((a, b) => a - b).map((i) => ({ index: i, text: clean(lines[i]) }));
@@ -45,7 +71,8 @@ export function layOut(page: PageLines): PageLayout {
   // ingredients, the last part's heading heads only its ingredients.
   const firstStep = Math.min(...page.stepLines);
   const interleaved = page.ingredientLines.some((i) => i > firstStep);
-  const ingredients = group(lines, [...items(page.ingredientLines), ...quotes], undefined, heading);
+  const ingredientItems = items(page.ingredientLines).flatMap((item) => splitIngredients(item.text).map((text) => ({ index: item.index, text })));
+  const ingredients = group(lines, [...ingredientItems, ...quotes], undefined, heading);
   const steps = group(lines, items(page.stepLines), interleaved ? isIngredient : undefined, heading);
   const notes = group(lines, items(page.tipLines), undefined, heading);
   // Trailing "Do ahead: ..." steps move to the notes. The headings are the ones the page has

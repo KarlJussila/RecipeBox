@@ -7,8 +7,6 @@ import type { Plugin } from "@opencode/plugin"
 type Property = Record<string, unknown>
 const text = (description: string): Property => ({ type: "string", description })
 const line = (description: string): Property => ({ type: "integer", minimum: 1, description })
-const object = (properties: Record<string, Property>, required: string[]): Property =>
-  ({ type: "object", properties, required, additionalProperties: false })
 const minutes = (description: string): Property => ({ anyOf: [{ type: "integer", exclusiveMinimum: 0 }, { type: "null" }], description })
 
 interface RecipeTool {
@@ -18,16 +16,21 @@ interface RecipeTool {
   required: string[]
 }
 const tools: RecipeTool[] = [
-  // Reading a page (agent/recipebox-reader.md and skills/recipe-buckets).
+  // Reading a page (agent/recipebox-reader.md).
   { name: "put_lines",
-    description: "Puts lines of page.md in one of the recipe's buckets, taking them out of the bucket they were in.",
+    description: "Sets one of the recipe's buckets to exactly these lines of page.md, taking them out of any other bucket. Lines put in unused are taken out of every bucket.",
     properties: {
-      bucket: { type: "string", enum: ["ingredients", "steps", "notes", "description", "unused"], description: "The bucket to put the lines in. Put lines in unused to take them out of the recipe" },
-      lines: text(`The lines' numbers in page.md, like "8-9, 17-19, 24"`),
-      words: { type: "array", description: "Only for ingredients named inside a sentence instead of on lines of their own",
-        items: object({ line: line("The sentence's line number"), words: text("The ingredient with its amount, copied from the sentence") }, ["line", "words"]) },
+      bucket: { type: "string", enum: ["ingredients", "steps", "notes", "description", "unused"], description: "The bucket to put the lines in" },
+      lines: text(`The lines' numbers in page.md, like "8-9, 17-19, 24", or "none" to empty the bucket`),
     },
-    required: ["bucket"] },
+    required: ["bucket", "lines"] },
+  { name: "add_ingredient",
+    description: "Adds an ingredient that's named inside a sentence, rather than on a line of its own, to the ingredients.",
+    properties: {
+      line: line("The sentence's line number in page.md"),
+      text: text("The ingredient with its amount, copied from the sentence, like \"2 cups flour\""),
+    },
+    required: ["line", "text"] },
   { name: "set_recipe_details",
     description: "Saves the recipe's name, and how many it serves and how long it takes, as the page states them.",
     properties: {
@@ -44,9 +47,6 @@ const tools: RecipeTool[] = [
       bucket: { type: "string", enum: ["ingredients", "steps", "notes", "description", "unused"], description: "The bucket to show" },
     },
     required: ["bucket"] },
-  { name: "finish_recipe",
-    description: "Ends the job.",
-    properties: {}, required: [] },
 
   // Tagging (agent/recipebox-tagger.md).
   { name: "set_tags",

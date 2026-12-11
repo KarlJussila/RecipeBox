@@ -75,6 +75,27 @@ export function group(
   return sections;
 }
 
+/** How many single-letter changes turn one string into the other. */
+function distance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    previous = row;
+  }
+  return previous[b.length];
+}
+
+/** Some words as a line writes them, and how alike they are to the words looked for: from 0 to 1, and in letters changed. */
+export interface Match {
+  line: number;
+  text: string;
+  likeness: number;
+  edits: number;
+}
+
 /** A page's lines, for checking answers against them. */
 export class PageLines {
   private readonly flats: string[];
@@ -87,6 +108,34 @@ export class PageLines {
   mentions(words: string): number[] {
     const q = flat(words);
     return q ? this.flats.flatMap((f, i) => (f.includes(q) ? [i] : [])) : [];
+  }
+
+  /**
+   * The stretch of each line most like `words`, best first: a run of about as many words, as the
+   * line writes them without its markup, like "CARROT CAKE WITH CREAM CHEESE FROSTING" for a
+   * model's "Carrot Cake with Cream Cheste Frosting".
+   */
+  closest(words: string): Match[] {
+    const q = flat(words);
+    if (!q) return [];
+    const size = q.split(" ").length;
+    const trim = (s: string) => s.replace(/^[^\p{L}\p{N}"'(]+|[^\p{L}\p{N}")']+$/gu, "");
+    const matches = this.lines.flatMap((line, i) => {
+      const words = clean(line).split(/\s+/).filter(Boolean);
+      const stretches = [size - 1, size, size + 1]
+        .filter((n) => n >= 1 && n <= words.length)
+        .flatMap((n) => Array.from({ length: words.length - n + 1 }, (_, s) => trim(words.slice(s, s + n).join(" "))));
+      if (stretches.length === 0 && words.length > 0) stretches.push(trim(words.join(" ")));
+      let best: Match | null = null;
+      for (const text of stretches) {
+        const f = flat(text);
+        const edits = distance(f, q);
+        const likeness = 1 - edits / Math.max(f.length, q.length, 1);
+        if (!best || likeness > best.likeness) best = { line: i, text, likeness, edits };
+      }
+      return best ? [best] : [];
+    });
+    return matches.sort((a, b) => b.likeness - a.likeness);
   }
 
   heading(index: number): string | null {

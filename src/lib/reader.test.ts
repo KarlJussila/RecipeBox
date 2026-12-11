@@ -27,7 +27,7 @@ vi.mock("./api", () => ({
 
 import { headingText } from "./page-lines";
 import { readPage } from "./reader";
-import { layOut } from "./layout";
+import { layOut, splitIngredients } from "./layout";
 
 const llm = { provider: "opencode" as const, model: "test/model", baseUrl: "", apiKey: "" };
 beforeEach(() => {
@@ -79,10 +79,9 @@ const pie = (): Call[] => [
   ["put_lines", { bucket: "steps", lines: "6-7, 11" }],
   ["put_lines", { bucket: "notes", lines: "12" }],
   ["put_lines", { bucket: "description", lines: "1" }],
-  ["finish_recipe", {}],
 ];
 
-test("sorts a recipe into its buckets, and ends the job when it's finished", async () => {
+test("sorts a recipe into its buckets, and ends the job when the model's turn ends", async () => {
   model(pie());
   const reading = await readPage(llm, PAGE, null, null);
   expect(reading?.recipe).toEqual({
@@ -103,26 +102,26 @@ test("sorts a recipe into its buckets, and ends the job when it's finished", asy
   expect(reading).toMatchObject({ ingredientLines: [3, 4, 8, 9], stepLines: [5, 6, 10], tipLines: [11], descriptionLines: [0] });
   expect(bridge.run).toHaveBeenCalledTimes(1);
   expect(bridge.run.mock.calls[0][0]).toMatchObject({ agent: "recipebox-reader", files: { "page.md": PAGE + "\n" } });
-  expect(bridge.replies.map((r) => r.endJob)).toEqual([false, false, false, false, false, true]);
+  expect(bridge.replies.every((r) => !r.endJob)).toBe(true);
 });
 
-test("shows each put's lines", async () => {
+test("shows each put's lines by number and first few words", async () => {
   model(pie());
   await readPage(llm, PAGE, null, null);
   expect(bridge.replies[0].text).toBe("Saved. Name: Grandma's Cream Pie. Serves: Serves 8. Prep: -. Cook: -. Total: -.");
   expect(bridge.replies[1].text).toBe(
-    "Put in ingredients:\nline 3: ### Pie Crust (a heading)\nline 4: - 4 cups flour\nline 5: - 2 tsp salt\n" +
+    "ingredients now has lines 3–5, 8–10:\nline 3: ### Pie Crust (a heading)\nline 4: - 4 cups flour\nline 5: - 2 tsp salt\n" +
       "line 8: ### Filling (a heading)\nline 9: - 2 cups sugar\nline 10: - 3 cups milk",
   );
+  expect(bridge.replies[4].text).toBe("description now has lines 1:\nline 1: My grandmother made this every Sunday, and the …");
 });
 
-test("checks one bucket at a time, with every line that isn't in another bucket in unused", async () => {
+test("checks one bucket at a time in full, with every line that isn't in another bucket in unused", async () => {
   model([
     ...pie().slice(0, 4),
     ["check_bucket", { bucket: "ingredients" }],
     ["check_bucket", { bucket: "description" }],
     ["check_bucket", { bucket: "unused" }],
-    ["finish_recipe", {}],
   ]);
   await readPage(llm, PAGE, null, null);
   expect(bridge.replies.slice(4, 7).map((r) => r.text)).toEqual([
@@ -134,28 +133,40 @@ test("checks one bucket at a time, with every line that isn't in another bucket 
   ]);
 });
 
-test("keeps the description above the ingredients", async () => {
-  model([...pie().slice(0, 4), ["put_lines", { bucket: "description", lines: "1, 12-13" }], ["put_lines", { bucket: "description", lines: "13" }]]);
-  const reading = await readPage(llm, PAGE, null, null);
-  expect(bridge.replies[4].text).toContain(
-    "Put in description:\nline 1: My grandmother made this every Sunday, and the crust is the best part.\n" +
-      "line 12: Keeps for three days in the fridge. (below the ingredients, so not description)\nline 13: Comments (below the ingredients, so not description)",
-  );
-  expect(bridge.replies[5].text).toBe("None of those lines can go in description:\nline 13: Comments (below the ingredients, so not description)");
-  expect(reading).toMatchObject({ descriptionLines: [0], tipLines: [11] });
+test("sets a bucket to exactly the lines put, taking them out of any other", async () => {
+  const page = "Cake\n- 1 cup flour\n- 1 egg\n1. Mix.\n1. Bake.\nLet cool before frosting.\nPosted by Nettie";
+  model([
+    ["put_lines", { bucket: "ingredients", lines: "2-4" }],
+    ["put_lines", { bucket: "steps", lines: "4-6" }],
+    ["put_lines", { bucket: "ingredients", lines: "2-3" }],
+    ["put_lines", { bucket: "steps", lines: "4-5" }],
+    ["set_recipe_details", { name: "Cake" }],
+  ]);
+  const reading = await readPage(llm, page, null, null);
+  expect(bridge.replies[1].text).toContain("Taken out of ingredients: lines 4.");
+  expect(bridge.replies[2].text).toBe("Nothing changed. ingredients already has exactly lines 2–3.");
+  expect(bridge.replies[3].text).toContain("No longer in steps: lines 6.");
+  expect(reading).toMatchObject({ ingredientLines: [1, 2], stepLines: [3, 4], tipLines: [] });
 });
 
-test("moves a line put in another bucket out of the one it was in", async () => {
-  const page = "Cake\n- 1 cup flour\n1. Mix.\n1. Bake.\nLet cool before frosting.\nPosted by Nettie";
+test("empties a bucket with none, and takes lines out of every bucket through unused", async () => {
+  const page = "Cake\n- 1 cup flour\n1. Mix.\nLet cool.\nPosted by Nettie";
   model([
     ["set_recipe_details", { name: "Cake" }],
-    ["put_lines", { bucket: "ingredients", lines: "2-3" }],
+    ["put_lines", { bucket: "ingredients", lines: "2" }],
     ["put_lines", { bucket: "steps", lines: "3-5" }],
+    ["put_lines", { bucket: "notes", lines: "4" }],
+    ["put_lines", { bucket: "unused", lines: "5" }],
+    ["put_lines", { bucket: "notes", lines: "none" }],
     ["put_lines", { bucket: "unused", lines: "5" }],
   ]);
   const reading = await readPage(llm, page, null, null);
-  expect(bridge.replies[2].text).toContain("Moved from ingredients to steps: lines 3.");
-  expect(reading).toMatchObject({ ingredientLines: [1], stepLines: [2, 3] });
+  expect(bridge.replies.slice(4).map((r) => r.text)).toEqual([
+    "Taken out of steps: lines 5.",
+    "notes is empty now.\n\nNo longer in notes: lines 4.",
+    "Nothing changed. Lines 5 aren't in any bucket.",
+  ]);
+  expect(reading).toMatchObject({ ingredientLines: [1], stepLines: [2], tipLines: [] });
 });
 
 test("takes the lines however the model writes them", async () => {
@@ -178,7 +189,7 @@ test("sends back lines it can't read, a line page.md doesn't have, and a range g
     ["put_lines", { bucket: "recipe", lines: "6" }],
   ]);
   await readPage(llm, PAGE, null, null);
-  expect(bridge.replies.slice(1).map((r) => r.text)).toEqual([
+  expect(bridge.replies.slice(1, 5).map((r) => r.text)).toEqual([
     `"the steps" isn't a list of line numbers. Give them like "8-9, 17-19, 24".`,
     "page.md has no line 20. Its lines are numbered 1 to 14.",
     "Line 6 comes before line 11. Give the first line first.",
@@ -186,66 +197,84 @@ test("sends back lines it can't read, a line page.md doesn't have, and a range g
   ]);
 });
 
-test("keeps the job going when the model puts lines where they already are", async () => {
-  model([...pie().slice(0, 3), ["put_lines", { bucket: "steps", lines: "6-7, 11" }], ["put_lines", { bucket: "steps", lines: "6-7" }], ["put_lines", { bucket: "notes", lines: "12" }]]);
-  const reading = await readPage(llm, PAGE, null, null);
-  expect(bridge.replies[3]).toMatchObject({ text: "Nothing changed. Lines 6–7, 11 were already in steps.", endJob: false });
-  expect(bridge.replies[4]).toMatchObject({ text: "Nothing changed. Lines 6–7 were already in steps.", endJob: false });
-  expect(reading?.tipLines).toEqual([11]);
-});
-
-test("ends the job after thirty puts", async () => {
-  model([["set_recipe_details", { name: "Grandma's Cream Pie" }], ...Array.from({ length: 40 }, (_, k) => ["put_lines", { bucket: (["steps", "notes", "ingredients", "description", "unused", "steps", "notes"] as const)[k % 7], lines: String(12 + (k % 3)) }] as Call)]);
+test("ends the job after thirty calls of any kind", async () => {
+  model(Array.from({ length: 40 }, () => ["set_recipe_details", { name: "Carrot Cake" }] as Call));
   await readPage(llm, PAGE, null, null);
+  expect(bridge.replies).toHaveLength(31);
   expect(bridge.replies.at(-1)).toMatchObject({ endJob: true, text: expect.stringContaining("Recipe Box has kept the recipe as it is now.") });
+  expect(bridge.run).toHaveBeenCalledTimes(1);
 });
 
-test("tells a model that stops before it finishes to carry on, in the same session", async () => {
-  model(pie().slice(0, 3), pie().slice(3));
+test("tells a model that stops before the recipe is saved what's missing, once, in the same session", async () => {
+  model(pie().slice(0, 1), pie().slice(1));
   const reading = await readPage(llm, PAGE, null, null);
   expect(bridge.run).toHaveBeenCalledTimes(2);
   expect(bridge.run.mock.calls[0][0].session).toBeUndefined();
   const second = bridge.run.mock.calls[1][0];
-  expect(second.message).toBe("You haven't called `finish_recipe` yet. Carry on from where you stopped.");
+  expect(second.message).toBe("The recipe isn't saved yet. Nothing is in ingredients or steps yet. Carry on from where you stopped.");
   expect(second.session).toBe("ses_1");
   expect(second.files).toEqual({ "page.md": PAGE + "\n" });
   expect(reading?.descriptionLines).toEqual([0]);
 });
 
-test("won't sort lines before the recipe has a name, and finishes a page with none as no recipe", async () => {
-  model([["put_lines", { bucket: "steps", lines: "6" }], ["finish_recipe", {}]]);
-  expect(await readPage(llm, PAGE, null, null)).toBeNull();
-  expect(bridge.replies[0]).toMatchObject({ text: "Set the recipe's name with `set_recipe_details` first.", endJob: false });
-  expect(bridge.replies[1]).toEqual({ text: "Done.", endJob: true });
-  expect(bridge.run).toHaveBeenCalledTimes(1);
+test("sorts lines before the name, and asks for a name a recipe lacks", async () => {
+  model(pie().slice(1), pie().slice(0, 1));
+  const reading = await readPage(llm, PAGE, null, null);
+  expect(bridge.run.mock.calls[1][0].message).toBe("The recipe isn't saved yet. It has no name yet. Carry on from where you stopped.");
+  expect(reading?.recipe.title).toBe("Grandma's Cream Pie");
+  expect(reading).toMatchObject({ ingredientLines: [3, 4, 8, 9], descriptionLines: [0] });
 });
 
-test("sends back a name the page doesn't have, and takes one from the page title", async () => {
-  model([["set_recipe_details", { name: "Nana's Pie" }], ["set_recipe_details", { name: "Cream Pie" }], ...pie().slice(1)]);
+test("returns nothing for a page the model finds no recipe on", async () => {
+  model([], []);
+  expect(await readPage(llm, PAGE, null, null)).toBeNull();
+  expect(bridge.run).toHaveBeenCalledTimes(2);
+  expect(bridge.run.mock.calls[1][0].message).toBe(
+    "The recipe isn't saved yet. It has no name yet. Nothing is in ingredients or steps yet. Carry on from where you stopped.",
+  );
+});
+
+test("saves a name copied with a slip as the page writes it", async () => {
+  const page = "### CARROT CAKE WITH CREAM CHEESE FROSTING\n- 1 cup flour\n1. Bake.";
+  model([["set_recipe_details", { name: "CARROT CAKE WITH CREAM CHESTE FROSTING" }], ["put_lines", { bucket: "ingredients", lines: "2" }]]);
+  const reading = await readPage(llm, page, null, null);
+  expect(bridge.replies[0].text).toContain(`The page writes the name "CARROT CAKE WITH CREAM CHEESE FROSTING", so it's saved that way.`);
+  expect(reading?.recipe.title).toBe("CARROT CAKE WITH CREAM CHEESE FROSTING");
+});
+
+test("sends back a name the page doesn't have with the closest words, keeps it when sent again, and takes one from the page title", async () => {
+  model([
+    ["set_recipe_details", { name: "Nana's Pie" }],
+    ["set_recipe_details", { name: "Nana's Pie" }],
+    ["set_recipe_details", { name: "Cream Pie" }],
+    ...pie().slice(1),
+  ]);
   const reading = await readPage(llm, PAGE, "Cream Pie | Recipes", null);
-  expect(bridge.replies[0].text).toBe(`page.md doesn't have "Nana's Pie" in it, and it isn't the page title. Give the recipe's name the way the page writes it.`);
+  expect(bridge.replies[0].text).toMatch(/^page\.md doesn't have "Nana's Pie" in it, and it isn't the page title\. The closest words on the page are:\nline 2: /);
+  expect(bridge.replies[1].text).toContain("Name: Nana's Pie.");
   expect(reading?.recipe.title).toBe("Cream Pie");
 });
 
 test("notes a recipe name that only appears as a link", async () => {
   const page = "Sugar Cookies\n- 2 cups flour\n1. Mix and bake.\nSource: Soft Sugar Cookies";
-  model([["set_recipe_details", { name: "Soft Sugar Cookies" }], ["set_recipe_details", { name: "Sugar Cookies" }]]);
+  model([["set_recipe_details", { name: "Soft Sugar Cookies" }], ["set_recipe_details", { name: "Sugar Cookies" }], ["put_lines", { bucket: "steps", lines: "3" }]]);
   const reading = await readPage(llm, page, null, null, { links: [[], [], [], ["Soft Sugar Cookies"]] });
   expect(bridge.replies[0].text).toContain(`"Soft Sugar Cookies" only appears on the page as a link to another page.`);
   expect(bridge.replies[1].text).not.toContain("only appears");
   expect(reading?.recipe.title).toBe("Sugar Cookies");
 });
 
-test("leaves the recipe's name, yields, and links out of the parts", async () => {
+test("leaves yields and links out of the parts, and the recipe's name out of every bucket", async () => {
   const page = "Pancakes\n- 1 cup flour\nMakes 8 pancakes\n1. Mix.\nhttps://example.com/pancakes\n1. Fry.";
   model([
-    ["set_recipe_details", { name: "Pancakes" }],
     ["put_lines", { bucket: "ingredients", lines: "1-3" }],
     ["put_lines", { bucket: "steps", lines: "4-6" }],
+    ["set_recipe_details", { name: "Pancakes" }],
   ]);
   const reading = await readPage(llm, page, null, null);
-  expect(bridge.replies[1].text).toContain("line 1: Pancakes (the recipe's name, so left out)");
-  expect(bridge.replies[1].text).toContain("line 3: Makes 8 pancakes (a yield, servings, or a link, so left in unused)");
+  expect(bridge.replies[0].text).toBe(
+    "ingredients now has lines 1–2:\nline 1: Pancakes\nline 2: - 1 cup flour\n\nLeft out:\nline 3: Makes 8 pancakes (a yield, servings, or a link, so left out)",
+  );
   expect(reading).toMatchObject({ ingredientLines: [1], stepLines: [3, 5] });
 });
 
@@ -274,14 +303,6 @@ test("keeps a step that ends in a colon as a step", async () => {
   expect(reading?.recipe.instructions).toEqual([{ heading: "", items: ["Sift together:", "flour and soda", "Place in a large bowl:", "the sifted flour", "Bake 1 hour."] }]);
 });
 
-test("keeps the recipe's name out of every bucket", async () => {
-  model([...pie().slice(0, 5), ["put_lines", { bucket: "description", lines: "2" }], ["put_lines", { bucket: "steps", lines: "2, 13" }]]);
-  const reading = await readPage(llm, PAGE, null, null);
-  expect(bridge.replies[5].text).toBe("None of those lines can go in description:\nline 2: ## Grandma's Cream Pie (the recipe's name, so left out)");
-  expect(bridge.replies[6].text).toContain("line 2: ## Grandma's Cream Pie (the recipe's name, so left out)");
-  expect(reading).toMatchObject({ descriptionLines: [0], stepLines: [5, 6, 10, 12] });
-});
-
 test("keeps a heading that only names the part as a heading, even first", async () => {
   const page = "Soup\n- 1 onion\n**Preparation**\n1. Chop the onion.\n1. Simmer.\n**Notes**\nIt freezes well.";
   model([
@@ -296,45 +317,54 @@ test("keeps a heading that only names the part as a heading, even first", async 
   expect(reading?.recipe.instructions).toEqual([{ heading: "", items: ["Chop the onion.", "Simmer."] }]);
 });
 
-test("adds to a description of several paragraphs, and takes lines out through unused", async () => {
-  const page = "We spent August at the lake.\nMy aunt made this cake every summer there.\nIt's light, and barely sweet.\nLake Cake\n- 1 cup flour\n1. Mix and bake.";
+test("keeps the description above the ingredients, whichever is put first", async () => {
+  const page = "We spent August at the lake.\nMy aunt made this cake every summer there.\nLake Cake\n- 1 cup flour\n1. Mix and bake.\nIt keeps a week.";
   model([
     ["set_recipe_details", { name: "Lake Cake" }],
-    ["put_lines", { bucket: "ingredients", lines: "5" }],
-    ["put_lines", { bucket: "steps", lines: "6" }],
-    ["put_lines", { bucket: "description", lines: "1-2" }],
-    ["put_lines", { bucket: "description", lines: "3" }],
-    ["put_lines", { bucket: "unused", lines: "1" }],
+    ["put_lines", { bucket: "description", lines: "1-2, 6" }],
+    ["put_lines", { bucket: "ingredients", lines: "4" }],
+    ["put_lines", { bucket: "description", lines: "2, 6" }],
+    ["put_lines", { bucket: "steps", lines: "5" }],
   ]);
   const reading = await readPage(llm, page, null, null);
-  expect(bridge.replies[5].text).toContain("Moved from description to unused: lines 1.");
-  expect(reading?.descriptionLines).toEqual([1, 2]);
-  expect(reading?.recipe.description).toBe("My aunt made this cake every summer there.\n\nIt's light, and barely sweet.");
+  expect(bridge.replies[2].text).toContain("Taken out of description, since they're below the ingredients now: lines 6.");
+  expect(bridge.replies[3].text).toContain("Left out:\nline 6: It keeps a week. (below the ingredients, so not description)");
+  expect(reading?.descriptionLines).toEqual([1]);
+  expect(reading?.recipe.description).toBe("My aunt made this cake every summer there.");
 });
 
-test("keeps an ingredient named inside a sentence as its own words", async () => {
+test("adds an ingredient named inside a sentence as its own words", async () => {
   const page = "Custard\n- 1 cup sugar\nCream the sugar with butter, then add 1 cup milk and 2 eggs.";
   model([
     ["set_recipe_details", { name: "Custard" }],
-    ["put_lines", { bucket: "ingredients", lines: "2", words: [{ line: 3, words: "1 cup milk" }, { line: 3, words: "2 eggs" }] }],
-    ["put_lines", { bucket: "ingredients", words: [{ line: 3, words: "3 cups milk" }] }],
+    ["put_lines", { bucket: "ingredients", lines: "2" }],
+    ["add_ingredient", { line: 3, text: "1 cup milk" }],
+    ["add_ingredient", { line: 3, text: "2 egs" }],
+    ["add_ingredient", { line: 3, text: "3 cups cream" }],
+    ["add_ingredient", { line: 3, text: "1 cup milk" }],
     ["put_lines", { bucket: "steps", lines: "3" }],
     ["check_bucket", { bucket: "ingredients" }],
   ]);
   const reading = await readPage(llm, page, null, null);
-  expect(bridge.replies[1].text).toMatch(/^Put in ingredients:\nline 2: - 1 cup sugar\nline 3: 1 cup milk \(inside the sentence\)\nline 3: 2 eggs \(inside the sentence\)/);
-  expect(bridge.replies[2].text).toBe(`The page's line 3: Cream the sugar with butter, then add 1 cup milk and 2 eggs. doesn't have "3 cups milk" in it. Copy the ingredient's words from that line exactly.`);
-  expect(bridge.replies[4].text).toBe("In ingredients:\nline 2: - 1 cup sugar\nline 3: 1 cup milk (inside the sentence)\nline 3: 2 eggs (inside the sentence)");
+  expect(bridge.replies.slice(2, 6).map((r) => r.text)).toEqual([
+    "Added to ingredients, from line 3: 1 cup milk",
+    "Added to ingredients, from line 3, as the page writes it: 2 eggs",
+    `The page's line 3: Cream the sugar with butter, then add 1 cup milk and 2 eggs. doesn't have "3 cups cream" in it. Copy the ingredient's words from that line.`,
+    `Nothing changed. "1 cup milk" from line 3 is already in ingredients.`,
+  ]);
+  expect(bridge.replies[7].text).toBe("In ingredients:\nline 2: - 1 cup sugar\nline 3: 1 cup milk (inside the sentence)\nline 3: 2 eggs (inside the sentence)");
   expect(reading?.recipe.ingredients).toEqual([{ heading: "", items: ["1 cup sugar", "1 cup milk", "2 eggs"] }]);
   expect(reading?.recipe.instructions).toEqual([{ heading: "", items: ["Cream the sugar with butter, then add 1 cup milk and 2 eggs."] }]);
   expect(reading?.ingredientParts).toEqual([2]);
 });
 
-test("returns nothing for a page without recipes", async () => {
-  model([["finish_recipe", {}]]);
-  expect(await readPage(llm, PAGE, null, null)).toBeNull();
-  expect(bridge.run).toHaveBeenCalledTimes(1);
-  expect(bridge.replies).toEqual([{ text: "Done.", endJob: true }]);
+test("splits a line of ingredients run together", () => {
+  expect(splitIngredients("1-2 lb. ground beef 2 eggs 1/2 c. milk breadcrumbs")).toEqual(["1-2 lb. ground beef", "2 eggs", "1/2 c. milk breadcrumbs"]);
+  expect(splitIngredients("1 1/2 cups flour")).toEqual(["1 1/2 cups flour"]);
+  expect(splitIngredients("1 cup sugar plus 2 tablespoons")).toEqual(["1 cup sugar plus 2 tablespoons"]);
+  expect(splitIngredients("2 teaspoons baking soda, dissolved in 1/2 c buttermilk")).toEqual(["2 teaspoons baking soda, dissolved in 1/2 c buttermilk"]);
+  expect(splitIngredients("1 (14 ounce) can tomatoes")).toEqual(["1 (14 ounce) can tomatoes"]);
+  expect(splitIngredients("Juice of 1 lemon")).toEqual(["Juice of 1 lemon"]);
 });
 
 test("reads headings the way pages write them", () => {
