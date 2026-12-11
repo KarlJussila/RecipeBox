@@ -377,6 +377,28 @@ const FILLER = new RegExp(
   "i",
 );
 
+/**
+ * A heading over a list of the site's other posts, which runs to the end of the page: "You might
+ * also like", "Related posts", "Recent posts", and so on.
+ */
+const RELATED = new RegExp(
+  "^(?:" +
+    [
+      "you (?:may|might|will|'ll) (?:also )?(?:like|love|enjoy)(?: these| this)?", "related(?: posts| recipes| articles| stories| content| reading)?",
+      "(?:more|other) (?:posts|recipes|articles|stories)(?: you (?:may|might) (?:like|enjoy)| like this| from .+)?",
+      "(?:recent|latest|popular|trending|featured) (?:posts|recipes|articles|stories|news|pages)", "most popular.*", "trending(?: now)?",
+      "read (?:this )?next", "don't miss", "keep reading",
+    ].join("|") +
+    ")[.!:]?$",
+  "i",
+);
+
+/** A line that starts with an amount, like an ingredient, so a recipe may come after it. Not a year. */
+const AMOUNT = /^(?!(?:19|20)\d\d\b)(?:\d+(?:[.,/]\d+)?|[½⅓⅔¼¾⅛⅜⅝⅞])\s/;
+
+/** A weekday's name or abbreviation, as a calendar's column headings write them. */
+const WEEKDAY = /^(?:s|m|t|w|f|su|mo|tu|we|th|fr|sa|sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/i;
+
 /** What's left of a line besides its links: separators and list markers don't count. */
 const unlinked = (line: string, links: string[]) =>
   links.reduce((rest, text) => rest.replace(flat(text), " "), flat(line)).replace(/[^\p{L}\p{N}]+/gu, "");
@@ -384,8 +406,9 @@ const unlinked = (line: string, links: string[]) =>
 /**
  * The lines, by position, that are a site's menus and furniture: runs of three or more lines that
  * are all link, filler lines anywhere, and lone all-link lines before the page's first line of
- * text or after its last. A heading, or a line naming the page's title, always stays, so a
- * recipe's name linked to its own page is kept.
+ * text or after its last. A heading, or a line naming the page's title, stays, so a recipe's
+ * name linked to its own page is kept. A calendar's weekday headings go, and a heading over the
+ * site's other posts goes with everything after it, unless an ingredient's amount comes later.
  */
 function boilerplate(page: { line: string; links: string[] }[], title: string): Set<number> {
   const keep = (k: number) => {
@@ -403,6 +426,14 @@ function boilerplate(page: { line: string; links: string[] }[], title: string): 
   page.forEach(({ line }, k) => {
     if (FILLER.test(flat(line)) && !keep(k)) drop.add(k);
   });
+  for (let k = 0; k < page.length; ) {
+    let end = k;
+    while (end < page.length && WEEKDAY.test(flat(page[end].line))) end++;
+    if (end - k >= 3) for (let j = k; j < end; j++) drop.add(j);
+    k = Math.max(end, k + 1);
+  }
+  const related = page.findIndex(({ line }, k) => RELATED.test(flat(line)) && !page.slice(k + 1).some((p) => AMOUNT.test(flat(p.line))));
+  if (related >= 0) for (let k = related; k < page.length; k++) drop.add(k);
   const edge = (k: number) => drop.has(k) || !page[k].line.trim() || (allLink[k] && !keep(k));
   for (let k = 0; k < page.length && edge(k); k++) drop.add(k);
   for (let k = page.length - 1; k >= 0 && edge(k); k--) drop.add(k);

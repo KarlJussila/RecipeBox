@@ -279,6 +279,17 @@ describe("readableText", () => {
     expect(readablePage(doc).text).toBe("Lemon Pound Cake\n- 1 cup flour\n- Lemon zest\n- 2 eggs\nBake an hour.");
   });
 
+  test("drops a calendar, and a list of other posts from its heading to the end", () => {
+    const calendar = "<table><tr><td>Su</td></tr><tr><td>Mo</td></tr><tr><td>Tu</td></tr><tr><td>We</td></tr></table>";
+    expect(text(`<p>Lemon Cake</p><p>2 eggs</p><p>Bake.</p>${calendar}<h3>You Might Also Like</h3><h4>Gas station food</h4><p>May 31, 2025</p>`)).toBe(
+      "Lemon Cake\n2 eggs\nBake.",
+    );
+    // A second recipe after the heading keeps it all.
+    expect(text("<p>Lemon Cake</p><p>Bake.</p><h3>Related</h3><p>Lime Cake</p><p>2 limes</p>")).toBe(
+      "Lemon Cake\nBake.\n### Related\nLime Cake\n2 limes",
+    );
+  });
+
   test("marks a line that's all bold or underlined, but not one that only starts that way", () => {
     expect(text("<p><u>For the apples</u><br>6 apples</p><p><b>Do ahead:</b> Cover it.</p>")).toBe(
       "**For the apples**\n6 apples\nDo ahead: Cover it.",
