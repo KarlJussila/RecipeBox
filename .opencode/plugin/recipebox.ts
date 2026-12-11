@@ -79,6 +79,10 @@ const RecipeBoxPlugin: Plugin.Plugin = {
         })
       }
     })
+    // OpenCode offers its skill tool even to an agent that denies every tool, and Recipe Box has no skills.
+    await context.session.hook("context", (event) => {
+      delete event.tools.skill
+    })
   },
 }
 
