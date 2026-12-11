@@ -6,8 +6,10 @@
 //! opencode's config folder is the app's `.opencode`: the agents for reading pages
 //! and tagging, and the plugin with their tools, which posts each call back to the
 //! app (see tools.rs). So the user's global opencode setup (instructions for coding
-//! agents, plugins, providers) stays out of the jobs. A provider can still be added
-//! for the app in `opencode-config/opencode.json` in its data folder.
+//! agents, plugins, providers) stays out of the jobs. opencode also looks for skills
+//! and config in `~/.agents` and `~/.opencode`, and in every folder above the job's,
+//! so each job gets an empty home of its own and no project config. A provider can
+//! still be added for the app in `opencode-config/opencode.json` in its data folder.
 //!
 //! The service, when there is one, goes in through OPENCODE_CONFIG_CONTENT.
 
@@ -175,6 +177,11 @@ pub async fn run(data_dir: &Path, agent_dir: &Path, job: &Job, end: Arc<Notify>)
     let _ = std::fs::remove_dir_all(&sandbox);
     std::fs::create_dir_all(&sandbox).map_err(|e| e.to_string())?;
     write_files(&sandbox, &job.files)?;
+    // opencode's home moves only where it looks for ~/.agents, ~/.opencode, and the like; its
+    // data (sessions, logins) and config folders are found apart from it.
+    let home = data_dir.join("opencode-home");
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
 
     // Declared before the child, so it's dropped after the child is killed.
     let _release = ReleaseResume(sandbox.clone());
@@ -194,6 +201,10 @@ pub async fn run(data_dir: &Path, agent_dir: &Path, job: &Job, end: Arc<Notify>)
         .env("OPENCODE_CONFIG_DIR", agent_dir)
         // Claude Code's instructions and skills are for coding, not recipes.
         .env("OPENCODE_DISABLE_CLAUDE_CODE", "1")
+        .env("OPENCODE_TEST_HOME", &home)
+        // Without this, opencode walks up from the sandbox to / and loads every .opencode,
+        // .agents, and opencode.json on the way.
+        .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1")
         .env("RECIPEBOX_TOOL_URL", format!("http://127.0.0.1:{}/tool", crate::server::PORT))
         .env("RECIPEBOX_JOB", &job.id)
         // opencode takes its project folder from PWD when set, which is inherited
