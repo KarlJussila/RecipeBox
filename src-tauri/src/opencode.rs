@@ -188,6 +188,9 @@ pub async fn run(data_dir: &Path, agent_dir: &Path, job: &Job, end: Arc<Notify>)
     let mut command = Command::new(binary);
     if user_config.is_file() {
         command.env("OPENCODE_CONFIG", &user_config);
+    } else {
+        // One inherited from the user's shell would bring their setup back in.
+        command.env_remove("OPENCODE_CONFIG");
     }
     // --standalone runs a private server instead of the shared background
     // service, so the job reads this config and killing this process on
