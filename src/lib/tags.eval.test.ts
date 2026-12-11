@@ -10,12 +10,10 @@
 // RB_RECIPES  recipe titles, separated by "|" (default three with a known answer)
 // RB_RUN      a name for the run's folder in ~/rb-lab/app-eval/tags
 //
-// opencode runs the way the app runs it (src-tauri/src/opencode.rs): the same command,
-// config, and plugin. Each job's opencode events are saved as they arrive.
+// opencode runs the way the app runs it (src-tauri/src/opencode.rs): the same command
+// and .opencode folder. Each job's opencode events are saved as they arrive.
 
-import { spawn, type ChildProcess } from "node:child_process";
-import { createServer } from "node:http";
-import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -26,8 +24,6 @@ const MODEL = process.env.RB_MODEL ?? "spark";
 const RECIPES = (process.env.RB_RECIPES ?? "Hash Brown Crust Quiche Lorraine|15-Minute Vegetable Curry|Zucchini Muffins").split("|");
 const OUT = join(homedir(), "rb-lab/app-eval/tags", process.env.RB_RUN ?? "1");
 
-interface Job { id: string; model: string; service: { baseUrl: string; apiKey: string } | null; instructions: string; message: string }
-interface ToolDef { name: string; description: string; inputSchema: unknown }
 
 const bridge = vi.hoisted(() => ({
   listeners: new Set<(event: { payload: unknown }) => void>(),
@@ -41,7 +37,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 vi.mock("./api", () => ({
   api: {
-    opencodeRun: (job: Job, tools: ToolDef[]) => opencodeRun(job, tools),
+    opencodeRun: (job: AiJob) => opencodeRun(job),
     resolveToolCall: (call: string, reply: { text: string; endJob: boolean }) => {
       bridge.waiting.get(call)?.(reply);
       bridge.waiting.delete(call);
@@ -49,74 +45,24 @@ vi.mock("./api", () => ({
   },
 }));
 
+import type { AiJob, JobEnd } from "./api";
 import { suggestTags } from "./llm";
+import { runOpencode } from "./opencode.eval";
 
 /** The job's opencode events, saved as they arrive. */
 let eventLog = "";
 
 /** As run() in opencode.rs, with tools.rs's side done by the bridge. */
-async function opencodeRun(job: Job, tools: ToolDef[]): Promise<string> {
-  let child: ChildProcess | null = null;
-  const server = createServer((req, res) => {
-    let body = "";
-    req.on("data", (chunk) => { body += chunk; });
-    req.on("end", () => {
-      const call = JSON.parse(body);
-      const id = crypto.randomUUID();
-      bridge.waiting.set(id, (reply) => {
-        appendFileSync(eventLog, JSON.stringify({ type: "recipebox-reply", call, reply }) + "\n");
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ text: reply.text }));
-        if (reply.endJob) child?.kill("SIGKILL");
-      });
-      bridge.listeners.forEach((listener) => listener({ payload: { job: job.id, call: id, ...call } }));
+async function opencodeRun(job: AiJob): Promise<JobEnd> {
+  const session = await runOpencode(job, (call) => new Promise((reply) => {
+    const id = crypto.randomUUID();
+    bridge.waiting.set(id, (result) => {
+      appendFileSync(eventLog, JSON.stringify({ type: "recipebox-reply", call, reply: result }) + "\n");
+      reply(result);
     });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as { port: number }).port;
-  const dir = join(OUT, "opencode");
-  mkdirSync(join(dir, "config/plugin"), { recursive: true });
-  mkdirSync(join(dir, "sandbox"), { recursive: true });
-  copyFileSync("src-tauri/src/opencode-plugin.js", join(dir, "config/plugin/recipebox.js"));
-  const permission = Object.fromEntries([["*", "deny"], ...tools.map((t) => [t.name, "allow"])]);
-  const config: Record<string, unknown> = {
-    agent: { recipebox: { mode: "primary", prompt: job.instructions, steps: 20, permission }, title: { disable: true } },
-  };
-  if (job.service) {
-    config.providers = {
-      "recipebox-service": {
-        name: "Recipe Box service",
-        package: "@opencode/ai/providers/openai-compatible",
-        settings: { baseURL: job.service.baseUrl },
-        models: { [job.model]: { name: job.model, capabilities: { tools: true, input: ["text"], output: ["text"] } } },
-      },
-    };
-  }
-  try {
-    await new Promise<void>((resolve, reject) => {
-      child = spawn("opencode", ["run", "--standalone", "--agent", "recipebox", "--format", "json", "-m", job.service ? `recipebox-service/${job.model}` : job.model], {
-        cwd: join(dir, "sandbox"),
-        env: {
-          ...process.env,
-          OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
-          OPENCODE_CONFIG_DIR: join(dir, "config"),
-          RECIPEBOX_TOOLS: JSON.stringify(tools),
-          RECIPEBOX_TOOL_URL: `http://127.0.0.1:${port}/tool`,
-          RECIPEBOX_JOB: job.id,
-          PWD: join(dir, "sandbox"),
-        },
-      });
-      let err = "";
-      child.stderr!.on("data", (chunk) => { err += chunk; });
-      child.stdout!.on("data", (chunk) => { appendFileSync(eventLog, chunk); });
-      child.on("error", reject);
-      child.on("close", (code, signal) => (code === 0 || signal === "SIGKILL" ? resolve() : reject(new Error(`opencode failed (${code}): ${err.slice(-400)}`))));
-      child.stdin!.end(job.message);
-    });
-  } finally {
-    server.close();
-  }
-  return "";
+    bridge.listeners.forEach((listener) => listener({ payload: { job: job.id, call: id, ...call } }));
+  }), join(OUT, "opencode/sandbox"), (chunk) => appendFileSync(eventLog, chunk));
+  return { text: "", session };
 }
 
 describe.runIf(process.env.RB_EVAL)("tagging recipes", () => {

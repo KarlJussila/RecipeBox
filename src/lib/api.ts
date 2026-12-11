@@ -32,17 +32,28 @@ export interface AiJob {
   id: string;
   model: string;
   service: { baseUrl: string; apiKey: string } | null;
-  instructions: string;
+  /** One of the agents in .opencode/agent. */
+  agent: string;
   message: string;
+  /** Files for the agent to read, by name, such as the page it reads a recipe from. */
+  files?: Record<string, string>;
+  /** An earlier job's session, to send this message to instead of starting a new one. */
+  session?: string;
 }
 
-export interface ToolDef {
-  name: string;
-  description: string;
-  inputSchema: unknown;
+/** How a job ended: the model's closing words, and its session, to send it more. */
+export interface JobEnd {
+  text: string;
+  session: string | null;
 }
 
 /** Sent by Rust when the model calls one of a running job's tools. */
+/** The app's answer to a tool call: what the model reads, and whether it ends the job. */
+export interface ToolResult {
+  text: string;
+  endJob: boolean;
+}
+
 export interface ToolCall {
   job: string;
   call: string;
@@ -108,8 +119,8 @@ export const api = {
   downloadImage: (url: string, referer: string | null) => invoke<string>("download_image", { url, referer }),
   saveImageBytes: (bytes: Uint8Array) => invoke<string>("save_image_bytes", bytes),
   opencodeStatus: () => invoke<{ path: string | null; version: string | null }>("opencode_status"),
-  opencodeRun: (job: AiJob, tools: ToolDef[]) => invoke<string>("opencode_run", { job, tools }),
-  resolveToolCall: (call: string, result: { text: string; endJob: boolean }) => invoke<void>("resolve_tool_call", { call, result }),
+  opencodeRun: (job: AiJob) => invoke<JobEnd>("opencode_run", { job }),
+  resolveToolCall: (call: string, result: ToolResult) => invoke<void>("resolve_tool_call", { call, result }),
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   takePendingImports: () => invoke<ImportRequest[]>("take_pending_imports"),

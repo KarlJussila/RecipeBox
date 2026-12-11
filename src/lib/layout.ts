@@ -13,7 +13,8 @@ export interface PageLines {
   ingredientLines: number[];
   stepLines: number[];
   tipLines: number[];
-  descriptionLine: number | null;
+  /** The paragraphs that introduce the recipe. */
+  descriptionLines: number[];
   /** The line the recipe's name came from, when the page has it. */
   titleLine: number | null;
   /** Ingredients copied from inside a sentence, like "2 cups flour" from a step. */
@@ -47,14 +48,15 @@ export function layOut(page: PageLines): PageLayout {
   const ingredients = group(lines, [...items(page.ingredientLines), ...quotes], undefined, heading);
   const steps = group(lines, items(page.stepLines), interleaved ? isIngredient : undefined, heading);
   const notes = group(lines, items(page.tipLines), undefined, heading);
-  // Trailing "Do ahead: ..." steps move to the notes.
-  const split = splitTips(steps.map((g) => g.section));
+  // Trailing "Do ahead: ..." steps move to the notes. The headings are the ones the page has
+  // between the lines, so a step ending in a colon, like "Sift together:", stays a step.
+  const split = splitTips(steps.map((g) => g.section), false);
 
   const used = new Set([
     ...page.ingredientLines,
     ...page.stepLines,
     ...page.tipLines,
-    ...(page.descriptionLine === null ? [] : [page.descriptionLine]),
+    ...page.descriptionLines,
     ...(titleLine === null ? [] : [titleLine]),
     ...[...ingredients, ...steps, ...notes].flatMap((g) => (g.line === null ? [] : [g.line])),
   ]);
@@ -72,10 +74,10 @@ export function layOut(page: PageLines): PageLayout {
   }
 
   return {
-    description: page.descriptionLine === null ? "" : clean(lines[page.descriptionLine]),
+    description: [...page.descriptionLines].sort((a, b) => a - b).map((i) => clean(lines[i])).join("\n\n"),
     ingredients: ingredients.map((g) => g.section),
     instructions: split.steps,
-    tips: [...split.tips, ...tidyNotes(notes.map((g) => g.section))],
+    tips: [...split.tips, ...tidyNotes(notes.map((g) => g.section), false)],
     unused: itemsToBucket(unused),
   };
 }

@@ -42,22 +42,23 @@ function headingLine(item: string): string | null {
 }
 
 /**
- * Splits heading-only steps into sections, and a trailing run of "Note: ..." style
+ * Splits heading-only steps into sections (unless `headings` is false, when the lines'
+ * headings are already known), and a trailing run of "Note: ..." style
  * steps into note sections. Safe to run on already tidied sections.
  */
-export function tidyInstructions(sections: Section[]): Section[] {
-  return tidy(sections, false);
+export function tidyInstructions(sections: Section[], headings = true): Section[] {
+  return tidy(sections, false, headings);
 }
 
 /**
  * Gives each "Do ahead: ..." or "Tip: ..." note a heading of its own, wherever it
  * is among the notes, and makes heading-only lines such as "Storage:" headings.
  */
-export function tidyNotes(sections: Section[]): Section[] {
-  return tidy(sections, true);
+export function tidyNotes(sections: Section[], headings = true): Section[] {
+  return tidy(sections, true, headings);
 }
 
-function tidy(sections: Section[], notes: boolean): Section[] {
+function tidy(sections: Section[], notes: boolean, headings: boolean): Section[] {
   const out: Section[] = [];
   for (const section of sections) {
     let current: Section = { heading: section.heading, items: [] };
@@ -67,7 +68,7 @@ function tidy(sections: Section[], notes: boolean): Section[] {
     while (tipsFrom > 0 && NOTE_PREFIX.test(plain(section.items[tipsFrom - 1]))) tipsFrom -= 1;
 
     section.items.forEach((item, i) => {
-      const heading = headingLine(item);
+      const heading = headings ? headingLine(item) : null;
       const tip = i >= tipsFrom ? plain(item).match(NOTE_PREFIX) : null;
       if (heading) {
         current = { heading, items: [] };
@@ -90,7 +91,7 @@ function tidy(sections: Section[], notes: boolean): Section[] {
 }
 
 /** Sorts imported instructions into the steps and the recipe's own tips. */
-export function splitTips(sections: Section[]): { steps: Section[]; tips: Section[] } {
-  const tidied = tidyInstructions(sections);
+export function splitTips(sections: Section[], headings = true): { steps: Section[]; tips: Section[] } {
+  const tidied = tidyInstructions(sections, headings);
   return { steps: tidied.filter((s) => !isNoteSection(s)), tips: tidied.filter(isNoteSection) };
 }

@@ -193,11 +193,21 @@ async fn opencode_status() -> OpencodeStatus {
     OpencodeStatus { path, version }
 }
 
-/// Runs one AI job: opencode with the job's instructions and tools.
+/// The model's agents, tools, and messages: the repo's `.opencode` in development,
+/// and the copy in the bundle's resources once installed.
+fn agent_dir(app: &tauri::AppHandle) -> Result<PathBuf> {
+    if cfg!(debug_assertions) {
+        return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.opencode"));
+    }
+    app.path().resolve(".opencode", tauri::path::BaseDirectory::Resource).map_err(|e| e.to_string())
+}
+
+/// Runs one AI job: opencode with one of the agents in `.opencode`.
 #[tauri::command]
-async fn opencode_run(state: State<'_, AppState>, job: opencode::Job, tools: Vec<tools::ToolDef>) -> Result<String> {
-    let end = state.jobs.start(&job.id, tools.clone());
-    let reply = opencode::run(&state.data_dir, &job, &tools, end).await;
+async fn opencode_run(app: tauri::AppHandle, state: State<'_, AppState>, job: opencode::Job) -> Result<opencode::Ended> {
+    let agent_dir = agent_dir(&app)?;
+    let end = state.jobs.start(&job.id);
+    let reply = opencode::run(&state.data_dir, &agent_dir, &job, end).await;
     state.jobs.finish(&job.id);
     reply
 }

@@ -4,14 +4,16 @@
 // Every job runs through opencode (see src-tauri/src/opencode.rs), with either
 // opencode's own models (OpenCode Zen's free ones by default) or an
 // OpenAI-compatible service that Recipe Box adds to opencode as a provider.
-// The model hands back its result through tools defined here, which check the
-// result and explain any problem so the model can correct itself.
+// What the model reads is in .opencode: the agents' instructions, the tools in its
+// plugin, and the questions and replies in messages. The model hands back its
+// result through those tools, and the app answers each call here: it checks the
+// result and explains any problem so the model can correct itself.
 
 import { listen } from "@tauri-apps/api/event";
-import { z } from "zod";
-import { api, type LlmSettings, type ToolCall } from "./api";
+import { api, type JobEnd, type LlmSettings, type ToolCall, type ToolResult } from "./api";
 import { AI_CATEGORY_NAMES, TIME_TAG, type Tag } from "./tags";
 import { bucketItems } from "./buckets";
+import { tagger as say } from "./messages";
 
 export const DEFAULT_OPENCODE_MODEL = "opencode/mimo-v2.6-flash-free";
 export const DEFAULT_LLM: LlmSettings = { provider: "opencode", baseUrl: "", apiKey: "", model: DEFAULT_OPENCODE_MODEL };
@@ -30,35 +32,29 @@ export function llmConfigured(llm: LlmSettings | undefined): llm is LlmSettings 
 // Jobs and tools
 
 /** What the model reads back from a tool, and whether that ends the job. */
-export type ToolReply = string | { text: string; endJob: boolean };
+export type ToolReply = string | ToolResult;
 
+/**
+ * The app's side of one of the tools in .opencode/plugin/recipebox.ts. The plugin
+ * declares each tool's input, and OpenCode checks calls against it.
+ */
 export interface Tool {
   name: string;
-  description: string;
-  input: z.ZodType;
   /** Returns the model's answer, or throws to tell the model what to fix. */
   run: (args: never) => ToolReply | Promise<ToolReply>;
   /** A successful call is the job's answer, so the job ends without the model's closing reply. */
   ends: boolean;
 }
 
-export function tool<S extends z.ZodType>(
-  name: string,
-  description: string,
-  input: S,
-  run: (args: z.infer<S>) => ToolReply | Promise<ToolReply>,
-  { ends = false } = {},
-): Tool {
-  return { name, description, input, run, ends };
+export function tool<A>(name: string, run: (args: A) => ToolReply | Promise<ToolReply>, { ends = false } = {}): Tool {
+  return { name, run: run as Tool["run"], ends };
 }
 
 /** The tool's answer, or what went wrong, which the model reads either way. */
-async function answer(tool: Tool | undefined, args: unknown): Promise<{ text: string; endJob: boolean }> {
+async function answer(tool: Tool | undefined, args: unknown): Promise<ToolResult> {
   if (!tool) return { text: "Unknown tool", endJob: false };
-  const parsed = tool.input.safeParse(args);
-  if (!parsed.success) return { text: z.prettifyError(parsed.error), endJob: false };
   try {
-    const reply = await tool.run(parsed.data as never);
+    const reply = await tool.run(args as never);
     return typeof reply === "string" ? { text: reply, endJob: tool.ends } : reply;
   } catch (e) {
     return { text: e instanceof Error ? e.message : String(e), endJob: false };
@@ -66,10 +62,17 @@ async function answer(tool: Tool | undefined, args: unknown): Promise<{ text: st
 }
 
 /**
- * Runs one opencode session with the given tools and returns the model's closing
- * words, which are empty when a tool's answer ended the job.
+ * Sends a message to one of the agents in .opencode/agent, in a new opencode session or
+ * in `session`, answering its tool calls with `tools`. Returns the model's closing words
+ * and its session, which are empty when a tool's answer ended the job.
  */
-export async function runJob(llm: LlmSettings, instructions: string, message: string, tools: Tool[]): Promise<string> {
+export async function runJob(
+  llm: LlmSettings,
+  agent: string,
+  message: string,
+  tools: Tool[],
+  { files, session }: { files?: Record<string, string>; session?: string } = {},
+): Promise<JobEnd> {
   const id = crypto.randomUUID();
   const unlisten = await listen<ToolCall>("ai-tool-call", ({ payload }) => {
     if (payload.job !== id) return;
@@ -79,19 +82,15 @@ export async function runJob(llm: LlmSettings, instructions: string, message: st
     ).then((result) => api.resolveToolCall(payload.call, result));
   });
   try {
-    return await api.opencodeRun(
-      {
-        id,
-        model: llm.model.trim(),
-        service: llm.provider === "api" ? { baseUrl: llm.baseUrl.trim(), apiKey: llm.apiKey.trim() } : null,
-        instructions,
-        message,
-      },
-      tools.map((t) => {
-        const { $schema: _, ...inputSchema } = z.toJSONSchema(t.input);
-        return { name: t.name, description: t.description, inputSchema };
-      }),
-    );
+    return await api.opencodeRun({
+      id,
+      model: llm.model.trim(),
+      service: llm.provider === "api" ? { baseUrl: llm.baseUrl.trim(), apiKey: llm.apiKey.trim() } : null,
+      agent,
+      message,
+      files,
+      session,
+    });
   } finally {
     unlisten();
   }
@@ -99,18 +98,6 @@ export async function runJob(llm: LlmSettings, instructions: string, message: st
 
 // ---------------------------------------------------------------------------
 // Tagging
-
-const TAG_INSTRUCTIONS = `You tag recipes in a home cook's collection, so she can find each one again by browsing her tags.
-
-Choose the tags from the list in the message that she would look under to find this recipe, and save them with set_tags. If set_tags reports a problem, fix it and call it again. Once it succeeds, you're done.
-
-- Dish: what kind of dish is it? Don't stretch to fit a tag. If multiple fit, choose multiple.
-- Ingredient: the ones that define the dish, which she'd search for to find it, or none if no listed tag does. Leave out what is merely in it.
-- Cuisine: only when the recipe plainly belongs to one.
-- Method: only when the recipe is made that way.
-- Dietary: only when the recipe says so itself, in its title, description, or website keywords.`;
-
-const TagInput = z.strictObject({ tags: z.array(z.string()) });
 
 export interface TaggableRecipe {
   title: string;
@@ -137,20 +124,18 @@ export async function suggestTags(llm: LlmSettings, recipe: TaggableRecipe, coll
   let chosen: SuggestedTag[] | null = null;
 
   const tools = [
-    tool("set_tags", "Saves the fitting tags from the list, replacing any saved before.", TagInput, ({ tags }) => {
+    tool("set_tags", ({ tags }: { tags: string[] }) => {
       const unknown = tags.filter((name) => !offered.has(name.trim().toLowerCase()));
       const result = [...new Set(tags.map((name) => name.trim().toLowerCase()))].flatMap((key) => offered.get(key) ?? []);
-      const problems = [
-        ...unknown.map((name) => `"${name}" isn't one of the listed tags.`),
-      ];
-      if (problems.length > 0) throw new Error(`Nothing was saved:\n${problems.join("\n")}`);
+      const problems = unknown.map((tag) => say("not a listed tag", { tag }));
+      if (problems.length > 0) throw new Error(say("not saved", { problems: problems.join("\n") }));
       chosen = result;
-      return `Saved: ${result.map((t) => t.name).join(", ")}`;
+      return say("saved", { tags: result.map((t) => t.name).join(", ") });
     }, { ends: true }),
   ];
 
   try {
-    await runJob(llm, TAG_INSTRUCTIONS, tagMessage(recipe, [...offered.values()]), tools);
+    await runJob(llm, "recipebox-tagger", tagMessage(recipe, [...offered.values()]), tools);
   } catch (e) {
     // A failure after the tags were saved, such as in the closing reply, doesn't matter.
     if (!chosen) throw e;

@@ -1,21 +1,26 @@
 // Reading a recipe from a page without structured recipe data.
 //
-// The model gets one easy question at a time, each answered by calling a tool:
-// which recipes the page has, the ingredients of the first one, where its steps
-// start and end, and so on. Answers quote the page, and the code finds those
-// quotes among the page's lines, so what's saved is the page's own text. A quote
-// that isn't on the page goes back to the model to fix.
+// The model reads the page from a file, page.md, and sorts the first recipe on it into
+// the buckets Recipe Box keeps a recipe in: its ingredients, steps, notes, and
+// description, with every other line left in unused. It sorts by line numbers, so
+// what's kept is the page's own text. Putting a line in a bucket takes it out of the
+// one it was in, so a mistake is fixed by putting the line where it belongs. Each put's
+// result shows what it moved, and `check_bucket` shows the lines in a bucket, so the
+// model can check its work.
+// A call that can't be used is sent back to fix.
+//
+// The model reads its instructions from .opencode/agent/recipebox-reader.md and the
+// recipe-buckets skill, its tools from .opencode/plugin/recipebox.ts, and the messages
+// from .opencode/messages/reader.md.
 
-import { z } from "zod";
 import type { LlmSettings } from "./api";
 import { runJob, tool, type ToolReply } from "./llm";
+import { reader as say } from "./messages";
 import { PageLines, flat } from "./page-lines";
 import type { ReadablePage } from "./extract/page";
 import { servingsFrom } from "./extract/text";
 import { layOut } from "./layout";
 import type { RecipeDraft } from "./types";
-
-const INSTRUCTIONS = "You read recipes from web pages for a home cook's recipe collection.";
 
 type PageRecipe = Pick<
   RecipeDraft,
@@ -31,140 +36,37 @@ export interface Reading {
   ingredientParts: number[];
   stepLines: number[];
   tipLines: number[];
-  descriptionLine: number | null;
+  descriptionLines: number[];
 }
 
-// ---------------------------------------------------------------------------
-// Questions
-
-interface Answer<T> {
-  name: string;
-  description: string;
-  input: z.ZodType;
-  /**
-   * Turns the call into the answer, or throws to tell the model what to fix when the
-   * answer can't be used. An answer that can be used but looks wrong goes to `doubt`.
-   */
-  read: (args: never, doubt: Doubt) => T;
+const BUCKETS = ["ingredients", "steps", "notes", "description", "unused"] as const;
+type Bucket = (typeof BUCKETS)[number];
+/** The buckets a line can be put in; a line in none of them is unused. */
+type Part = Exclude<Bucket, "unused">;
+type Quote = { line: number; text: string };
+interface Details {
+  name?: string;
+  servings?: string | null;
+  prepMinutes?: number | null;
+  cookMinutes?: number | null;
+  totalMinutes?: number | null;
 }
 
-/**
- * Sends an answer back with what looks wrong about it, the first time for each
- * question; after that the answer stands. The checks that doubt an answer only guess
- * from the page's layout, so the model gets to keep its answer by sending it again.
- */
-type Doubt = (message: string) => void;
+/** Puts and checks a job may make before Recipe Box keeps the recipe as it is. */
+const MOST_CALLS = 30;
 
-function answer<S extends z.ZodType, T>(name: string, description: string, input: S, read: (args: z.infer<S>, doubt: Doubt) => T): Answer<T> {
-  return { name, description, input, read };
-}
-
-const none = z.strictObject({});
-
-interface Pending {
-  /** The job asking the question. */
-  job: number;
-  question: string;
-  answers: Answer<unknown>[];
-  settle: (result: { value: unknown } | null) => void;
-  fail: (error: unknown) => void;
-}
-
-/**
- * Asks a page's questions one at a time, each answered by calling a tool.
- *
- * Warm, all the questions share one job: the reply to each answer carries the
- * next question, so the model keeps the page and its own reasoning about it, and
- * each request only extends the last, which keeps the model's cache. (A new chat
- * message would make Qwen's chat format drop the earlier reasoning.) Otherwise
- * each question is a job of its own.
- */
-class Questions {
-  private pending: Pending | null = null;
-  /** The answer whose reply waits for the next question, in the running job. */
-  private waiting: ((reply: ToolReply) => void) | null = null;
-  private job = 0;
-  /** Questions whose answer has been doubted once already. */
-  private doubted = new Set<string>();
-
-  constructor(
-    private llm: LlmSettings,
-    private page: string,
-    private answers: Answer<unknown>[],
-    private warm: boolean,
-  ) {}
-
-  async ask<T>(question: string, answers: Answer<T>[]): Promise<T | null> {
-    // A model sometimes ends its turn without answering; asking again usually works.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const waiting = this.waiting;
-      this.waiting = null;
-      if (!waiting) this.job++;
-      const result = new Promise<{ value: unknown } | null>((settle, fail) => {
-        this.pending = { job: this.job, question, answers, settle, fail };
-      });
-      if (waiting) waiting(`Got it. Next question: ${question}`);
-      else this.start(question);
-      const answered = await result;
-      if (answered) return answered.value as T;
-    }
-    return null;
+/** A line that's no part of the recipe's ingredients or steps, though it sits among them: a yield, servings, or a link. */
+const aside = (line: string) => /^(?:yield|makes|serves|servings?|serving size)\b|^<?https?:\/\/\S+>?$/.test(flat(line));
+/** Line indexes as a reply shows them, by number in page.md: "11–13, 15". */
+const numbers = (indexes: number[]) => {
+  const runs: [number, number][] = [];
+  for (const i of [...indexes].sort((a, b) => a - b)) {
+    const last = runs.at(-1);
+    if (last && i === last[1] + 1) last[1] = i;
+    else runs.push([i, i]);
   }
-
-  /** Ends a warm job once there are no more questions. */
-  finish() {
-    this.waiting?.({ text: "Got it. That's all.", endJob: true });
-    this.waiting = null;
-  }
-
-  private start(question: string) {
-    const tools = (this.warm ? this.answers : this.pending!.answers).map((a) =>
-      tool(a.name, a.description, a.input, (args) => this.answer(a, args)),
-    );
-    const job = this.job;
-    runJob(this.llm, INSTRUCTIONS, `${this.page}\n\n${question}`, tools).then(
-      () => this.ended(job, null),
-      (error) => this.ended(job, error),
-    );
-  }
-
-  /** A job ended: a question it left unanswered gets no answer, unless the job failed. */
-  private ended(job: number, error: unknown) {
-    if (job !== this.job) return;
-    this.waiting = null;
-    const pending = this.pending;
-    this.pending = null;
-    if (pending && error) pending.fail(error);
-    else pending?.settle(null);
-  }
-
-  private answer(a: Answer<unknown>, args: unknown): ToolReply | Promise<ToolReply> {
-    const pending = this.pending;
-    if (!pending?.answers.includes(a)) {
-      throw new Error(pending ? `First answer this question: ${pending.question}` : "There's no question to answer.");
-    }
-    const doubt: Doubt = (message) => {
-      if (this.doubted.has(pending.question)) return;
-      this.doubted.add(pending.question);
-      throw new Error(message);
-    };
-    const value = a.read(args as never, doubt);
-    this.pending = null;
-    if (!this.warm) {
-      pending.settle({ value });
-      return { text: "Got it.", endJob: true };
-    }
-    return new Promise<ToolReply>((reply) => {
-      this.waiting = reply;
-      pending.settle({ value });
-    });
-  }
-}
-
-const quoted = (q: string) => `"${q}"`;
-type Range = readonly [number, number];
-/** Whether a range runs over the first or last line of another, rather than sitting inside it or apart from it. */
-const crosses = (a: Range, b: Range) => (a[0] < b[0] ? a[1] >= b[0] : a[0] <= b[1] && a[1] > b[1]);
+  return runs.map(([a, b]) => (a === b ? `${a + 1}` : `${a + 1}–${b + 1}`)).join(", ");
+};
 
 /** Reads the first recipe on a page, or returns null when the page has none. */
 export async function readPage(
@@ -173,222 +75,235 @@ export async function readPage(
   title: string | null,
   url: string | null,
   /** links: each line's link texts, as readablePage finds them. */
-  { warm = true, links = [] as string[][] } = {},
+  { links = [] as string[][] } = {},
 ): Promise<Reading | null> {
   const page = new PageLines(pageText.split("\n").filter((line) => line.trim()));
   const { lines } = page;
-  const prompt = [title && `Page title: ${title}`, url && `URL: ${url}`, "", ...lines].filter((x) => x !== null).join("\n");
-  const notOnPage = (quotes: string[]) =>
-    new Error(`${quotes.map(quoted).join(", ")} ${quotes.length === 1 ? "isn't" : "aren't"} on the page. Copy the page's words exactly.`);
+  // The model reads the page from page.md, where line n is lines[n - 1], and sorts by line numbers.
+  const file = lines.join("\n") + "\n";
+  const about = [title && `Page title: ${title}`, url && `URL: ${url}`].filter(Boolean).join("\n");
 
-  // What earlier answers found, which later answers are checked against.
-  let name = "";
-  let start = 0;
-  let stepRange: Range | null = null;
-  const taken = new Set<number>();
+  /** Which bucket each sorted line is in. */
+  const owner = new Map<number, Part>();
+  let quotes: Quote[] = [];
+  const details: Details = {};
+  let finished = false;
+  let calls = 0;
 
-  /** Where a part starts and ends, from quotes of its first and last lines. */
-  const range = (first: string, last: string) => {
-    const a = page.findNear(first, start);
-    const b = a && page.find(last, a.index);
-    if (a && !b && page.find(last)) throw new Error(`${quoted(last)} comes before ${quoted(first)} on the page. Give the first one first.`);
-    const missing = [...(a ? [] : [first]), ...(a && !b ? [last] : [])];
-    if (missing.length > 0) throw notOnPage(missing);
-    return [a!.index, b!.index] as const;
+  /**
+   * The line the recipe's name is on: of the lines that are mostly the name, the last one before
+   * the recipe's first sorted line, or the first one when nothing is sorted yet.
+   */
+  const nameLine = () => {
+    if (!details.name) return null;
+    const all = page.mentions(details.name);
+    const short = all.filter((i) => flat(lines[i]).length <= flat(details.name!).length + 20);
+    const mentions = short.length > 0 ? short : all;
+    if (owner.size === 0) return mentions[0] ?? null;
+    const first = Math.min(...owner.keys());
+    return mentions.filter((i) => i <= first).at(-1) ?? mentions[0] ?? null;
   };
-  const rangeInput = (what: string) =>
-    z.strictObject({ first: z.string().describe(`The first ${what}'s opening words, verbatim`), last: z.string().describe(`The last ${what}'s opening words, verbatim`) });
-  const minutes = z.number().int().positive().nullish();
+  const hashHeading = (i: number) => /^#{1,6}\s/.test(lines[i].trim());
+  /**
+   * Whether a line put in a part is kept as a heading over the lines after it. A step or note
+   * that reads as a bold or labeled line, like a bold first step, is a heading only inside a
+   * run of its part's lines, not at either end of one, unless it only names the part.
+   */
+  const heads = (i: number, part: Part) => {
+    const text = page.heading(i);
+    if (text === null) return false;
+    // A heading that only names the part, like "**Preparation**", is never a step or note.
+    if (text === "" || part === "ingredients" || part === "description" || hashHeading(i)) return true;
+    // In steps and notes, a plain line ending in a colon, like "Sift together:", is a step or note.
+    if (!/^(\*\*|__)/.test(lines[i].trim())) return false;
+    return owner.get(i - 1) === part && owner.get(i + 1) === part;
+  };
 
-  const names = answer(
-    "return_recipe_names",
-    "Return your answer: the names of the recipes on this page, in the order they appear.",
-    z.strictObject({ names: z.array(z.string()).describe("Each recipe's name") }),
-    ({ names }, doubt) => {
-      const found = names.map((n) => n.trim()).filter(Boolean);
-      // A name the page only shows as a line that's nearly all link, like "Source: <a>Soft Sugar
-      // Cookies</a>", is another page's. A card with a linked title and an excerpt under it can
-      // be the page's own recipe, so those don't count.
-      const [first, q] = [found[0] ?? "", flat(found[0] ?? "")];
-      const mentions = page.mentions(first);
-      const linked = (i: number) => {
-        const texts = (links[i] ?? []).map(flat);
-        const rest = texts.reduce((line, text) => line.replace(text, ""), flat(lines[i])).replace(/[^a-z0-9]+/g, "");
-        return texts.some((text) => text.includes(q)) && rest.length <= 12;
-      };
-      if (mentions.length > 0 && mentions.every(linked) && !flat(title ?? "").includes(q)) {
-        doubt(
-          `${quoted(first)} only appears on the page as a link to another page. ` +
-            "Which recipes are written out on this page itself? Call `return_recipe_names` with their names, verbatim, in order.",
-        );
-      }
-      return found;
-    },
-  );
-  const ingredientAnswers = [
-    answer(
-      "return_ingredients",
-      "Return your answer: the recipe's ingredients, verbatim, in order.",
-      z.strictObject({ ingredients: z.array(z.string()).describe("Each ingredient, verbatim") }),
-      ({ ingredients }, doubt) => {
-        let at = start;
-        const used = new Set<number>();
-        const matches = ingredients.map((q) => q.trim()).filter(Boolean).map((quote) => {
-          let match = page.findNear(quote, at);
-          // An ingredient listed twice, like oil for the meatballs and for the sauce, is its next copy.
-          if (match?.whole && used.has(match.index)) match = page.find(quote, match.index + 1) ?? match;
-          if (match) {
-            at = match.index;
-            if (match.whole) used.add(match.index);
-          }
-          return { quote, match };
-        });
-        const missing = matches.filter((m) => !m.match).map((m) => m.quote);
-        // A line alone between two ingredients and marked like them, as an egg in the middle of a list, was skipped.
-        const skipped = lines.flatMap((line, i) =>
-          used.has(i - 1) && used.has(i + 1) && !used.has(i) && page.heading(i) === null &&
-          page.marker(i) === page.marker(i - 1) && page.marker(i) === page.marker(i + 1) ? [line] : [],
-        );
-        // Ingredients copied without their amounts, like "sugar" for "2 cups sugar".
-        const shortened = matches.flatMap(({ quote, match }) => (match && page.shortened(quote, match) ? [match] : []));
-        // Doubted answers are sent back once; a second answer is taken with whatever it got right.
-        if (shortened.length >= 2 && shortened.length * 2 >= matches.length) {
-          doubt(`Copy each ingredient's whole line from the page, with its amount, like ${quoted(page.clean(shortened[0].index))}.`);
-        }
-        if (missing.length > 0) doubt(notOnPage(missing).message);
-        if (skipped.length > 0) {
-          doubt(
-            `${skipped.map(quoted).join(", ")} ${skipped.length === 1 ? "is" : "are"} between two of your ingredients. ` +
-              "If you skipped an ingredient, call `return_ingredients` again with all of them; if not, send the same list again.",
-          );
-        }
-        return matches.flatMap(({ quote, match }) => (match ? [{ ...match, quote }] : []));
-      },
-    ),
-    answer("no_ingredient_list", "Return your answer: the recipe has no list of ingredients.", none, () => []),
-  ];
-  const stepAnswers = [
-    answer("return_step_range", "Return your answer: where the recipe's steps start and end.", rangeInput("step"), ({ first, last }, doubt) => {
-      const found = range(first, last);
-      // A heading right after the last step that also heads some of the ingredients, like "For the croutons:",
-      // with steps marked like the last under it, is probably another part.
-      const after = found[1] + 1;
-      const mark = page.marker(found[1]);
-      const part = page.heading(after);
-      const headsIngredients = !!part && lines.some((_, i) => taken.has(i + 1) && page.heading(i) === part);
-      if (mark && headsIngredients && page.marker(after + 1) === mark) {
-        doubt(
-          `${quoted(lines[after])} and more steps come right after your last step. ` +
-            `If they're part of ${name}, call \`return_step_range\` again with the last of them; if not, send the same range again.`,
-        );
-      }
-      return found;
-    }),
-    answer("no_steps", "Return your answer: the recipe has no steps.", none, () => null),
-  ];
-  const noteAnswers = [
-    answer("return_note_range", "Return your answer: where the recipe's notes start and end.", rangeInput("note"), ({ first, last }, doubt) => {
-      const found = range(first, last);
-      if (stepRange && crosses(found, stepRange)) {
-        doubt(`Those notes run over ${name}'s steps. Give the first and last note that isn't a step, or call \`no_notes\`.`);
-      }
-      return found;
-    }),
-    answer("no_notes", "Return your answer: the recipe has no separate notes.", none, () => null),
-  ];
-  const descriptionAnswers = [
-    answer("return_description", "Return your answer: the paragraph that introduces the recipe.", z.strictObject({ opening: z.string().describe("The paragraph's opening words, verbatim") }), ({ opening }) => {
-      const match = page.findNear(opening, 0);
-      if (!match) throw notOnPage([opening]);
-      if (page.heading(match.index) !== null) throw new Error(`${quoted(opening)} is a heading. Choose the paragraph introducing ${name}, or call \`no_description\`.`);
-      return taken.has(match.index) ? null : match.index;
-    }),
-    answer("no_description", "Return your answer: the page doesn't introduce the recipe.", none, () => null as number | null),
-  ];
-  const detailAnswers = [
-    answer(
-      "return_details",
-      "Return your answer: how many the recipe serves, and its times, as the page states them.",
-      z.strictObject({
-        servings: z.string().nullish().describe('How many people it serves, like "4" or "6 to 8". Leave it out if the page doesn\'t say'),
-        prepMinutes: minutes.describe("Preparation time in minutes"),
-        cookMinutes: minutes.describe("Cooking or baking time in minutes"),
-        totalMinutes: minutes.describe("Total time in minutes, only if the page states a total"),
-      }),
-      (details) => details,
-    ),
-  ];
-  const questions = new Questions(llm, prompt, [names, ...ingredientAnswers, ...stepAnswers, ...noteAnswers, ...descriptionAnswers, ...detailAnswers] as Answer<unknown>[], warm);
+  /** Where each part's items are, from the buckets, as layOut and the eval take them. */
+  const build = () => {
+    const titleLine = nameLine();
+    const items = (part: Part) =>
+      [...owner].filter(([i, p]) => p === part && i !== titleLine && !heads(i, part)).map(([i]) => i).sort((a, b) => a - b);
+    const ingredientLines = items("ingredients");
+    const stepLines = items("steps");
+    const tipLines = items("notes");
+    const descriptionLines = items("description");
+    const kept = quotes.filter((q) => !ingredientLines.includes(q.line));
+    const layout = layOut({ lines, ingredientLines, stepLines, tipLines, descriptionLines, titleLine, quotes: kept });
+    return { layout, ingredientLines, stepLines, tipLines, descriptionLines, titleLine, quotes: kept };
+  };
 
-  try {
-    // Which recipes are on the page. Only the first is read.
-    const nameQuestion = "Which recipes are written out on this page? Call `return_recipe_names` with their names, verbatim, in order.";
-    let found = await questions.ask(nameQuestion, [names]);
-    if (found?.length === 0) found = await questions.ask(nameQuestion, [names]);
-    if (!found?.length) return null;
-    name = found[0];
-    const titleLine = page.find(name)?.index ?? null;
-    start = titleLine ?? 0;
+  const minutes = (m: number | null | undefined) => (m ? `${m} minutes` : "-");
+  const detailsText = () =>
+    say("details", {
+      name: details.name ?? "-",
+      servings: details.servings || "-",
+      prep: minutes(details.prepMinutes),
+      cook: minutes(details.cookMinutes),
+      total: minutes(details.totalMinutes),
+    });
 
-    // Its ingredients, each quoted, so lists split by steps or headings come out whole.
-    const ingredients =
-      (await questions.ask(
-        `What are the ingredients of ${name}? If they're in parts, like the cake and then the frosting, include every part's. Call \`return_ingredients\` with each one, verbatim, in the order the page lists them. If ${name} has no list of ingredients, call \`no_ingredient_list\`.`,
-        ingredientAnswers,
-      )) ?? [];
-    const ingredientLines = [...new Set(ingredients.filter((i) => i.whole).map((i) => i.index))];
-    const ingredientParts = [...new Set(ingredients.filter((i) => !i.whole).map((i) => i.index))].filter((i) => !ingredientLines.includes(i));
-    const quotes = ingredients.filter((i) => !i.whole && !ingredientLines.includes(i.index)).map((i) => ({ line: i.index, text: i.quote }));
-    for (const i of ingredientLines) taken.add(i);
+  /** The lines in one bucket. Unused is every line of page.md that isn't in another bucket. */
+  const checkBucket = ({ bucket }: { bucket: Bucket }) => {
+    if (!(BUCKETS as readonly string[]).includes(bucket)) throw new Error(say("bucket: unknown", { bucket: String(bucket), buckets: BUCKETS.join(", ") }));
+    const { titleLine, quotes: kept } = build();
+    const line = (i: number, text = lines[i]) => `line ${i + 1}: ${text}`;
+    if (bucket === "unused") {
+      const rows = lines.flatMap((_, i) => (owner.has(i) ? [] : [line(i)]));
+      return rows.length === 0 ? say("check: empty", { bucket }) : say("check", { bucket, lines: rows.join("\n") });
+    }
+    const rows = [...owner]
+      .filter(([i, p]) => p === bucket && i !== titleLine)
+      .map(([i]) => ({ i, text: line(i) + (heads(i, bucket) ? ` ${say("put: heading")}` : "") }));
+    if (bucket === "ingredients") rows.push(...kept.map((q) => ({ i: q.line, text: `${line(q.line, q.text)} ${say("in a sentence")}` })));
+    rows.sort((x, y) => x.i - y.i);
+    return rows.length === 0 ? say("check: empty", { bucket }) : say("check", { bucket, lines: rows.map((r) => r.text).join("\n") });
+  };
 
-    // Its steps: the lines from the first step to the last, apart from ingredients and headings.
-    const steps = await questions.ask(
-      `What are the first and last steps of ${name}? A step tells the cook what to do; how much the recipe makes or how big a serving is isn't a step. If they're one paragraph, give its opening words as both. Call \`return_step_range\` with the opening words of each, verbatim. If ${name} has no steps, call \`no_steps\`.`,
-      stepAnswers,
-    );
-    stepRange = steps;
-    // Notes apart from the steps, which come out of the steps when they sit among them.
-    const tips = await questions.ask(
-      `Does ${name} have notes apart from its ingredients and steps, such as tips, variations, or how to store it? If so, call \`return_note_range\` with the opening words of the first and last, verbatim. If not, call \`no_notes\`.`,
-      noteAnswers,
-    );
-    const span = (r: readonly [number, number] | null | undefined) => (r ? Array.from({ length: r[1] - r[0] + 1 }, (_, k) => r[0] + k) : []);
-    // A line the model named as a part's first or last is that part's, even when it looks like a heading.
-    const plain = (r: readonly [number, number] | null | undefined) => (i: number) =>
-      !taken.has(i) && (page.heading(i) === null || i === r![0] || i === r![1]);
-    let stepLines = span(steps).filter(plain(steps));
-    let tipLines = span(tips).filter(plain(tips));
-    // Notes that sit among the steps come out of them, unless they'd take every step.
-    // Notes that run over the steps' first or last line keep only the lines outside them.
-    if (tips && steps && crosses(tips, steps)) tipLines = tipLines.filter((i) => i < steps[0] || i > steps[1]);
-    else if (stepLines.some((i) => !tipLines.includes(i))) stepLines = stepLines.filter((i) => !tipLines.includes(i));
-    else tipLines = tipLines.filter((i) => !stepLines.includes(i));
-    for (const i of [...stepLines, ...tipLines]) taken.add(i);
+  /** Ends the job once it's made too many calls, so a model stuck repeating itself stops. */
+  const spent = (): ToolReply | null => {
+    if (++calls <= MOST_CALLS) return null;
+    finished = true;
+    return { text: say("kept as is"), endJob: true };
+  };
 
-    // The paragraph introducing the dish, if the page has one.
-    const descriptionLine = await questions.ask(
-      `Does the page have a paragraph that introduces ${name} itself, such as where it comes from or what it's like? If so, call \`return_description\` with that paragraph's opening words, verbatim. If not, call \`no_description\`.`,
-      descriptionAnswers,
-    );
+  /** Line numbers from the model, like "8-9, 17-19, 24", as indexes into the page's lines. */
+  const parse = (given: string): number[] => {
+    const raw = String(given ?? "");
+    const tokens = raw
+      .replace(/\blines?\b/gi, " ")
+      .replace(/\s*(?:-|–|—|\bto\b)\s*/g, "-")
+      .split(/[\s,;]+|\band\b/)
+      .filter(Boolean);
+    if (tokens.length === 0) throw new Error(say("lines: unreadable", { lines: raw }));
+    const out = new Set<number>();
+    for (const token of tokens) {
+      const m = /^(\d+)(?:-(\d+))?$/.exec(token);
+      if (!m) throw new Error(say("lines: unreadable", { lines: raw }));
+      const [a, b] = [Number(m[1]), Number(m[2] ?? m[1])];
+      for (const n of [a, b]) if (n < 1 || n > lines.length) throw new Error(say("no such line", { line: String(n), count: String(lines.length) }));
+      if (b < a) throw new Error(say("range: backwards", { first: String(a), last: String(b) }));
+      for (let n = a; n <= b; n++) out.add(n - 1);
+    }
+    return [...out].sort((x, y) => x - y);
+  };
 
-    // How many it serves and how long it takes, as the page states them.
-    const details = await questions.ask(
-      `How many people does ${name} serve, and how long does it take? Call \`return_details\` with what the page states, and leave out anything it doesn't say.`,
-      detailAnswers,
-    );
-
-    const recipe: PageRecipe = {
-      ...layOut({ lines, ingredientLines, stepLines, tipLines, descriptionLine, titleLine, quotes }),
-      title: name,
-      servings: servingsFrom(details?.servings),
-      prepMinutes: details?.prepMinutes ?? null,
-      cookMinutes: details?.cookMinutes ?? null,
-      totalMinutes: details?.totalMinutes ?? null,
+  /** Whether the page shows a name only as a line that's nearly all link, like "Source: <a>Soft Sugar Cookies</a>". */
+  const onlyLinked = (name: string) => {
+    const q = flat(name);
+    const linked = (i: number) => {
+      const texts = (links[i] ?? []).map(flat);
+      const rest = texts.reduce((line, text) => line.replace(text, ""), flat(lines[i])).replace(/[^a-z0-9]+/g, "");
+      return texts.some((text) => text.includes(q)) && rest.length <= 12;
     };
-    return { recipe, lines, ingredientLines, ingredientParts, stepLines, tipLines, descriptionLine };
-  } finally {
-    questions.finish();
-  }
+    // A card with a linked title and an excerpt under it can be the page's own recipe, so those don't count.
+    const mentions = page.mentions(name);
+    return mentions.length > 0 && mentions.every(linked) && !flat(title ?? "").includes(q);
+  };
+  const state = () => JSON.stringify([[...owner].sort((a, b) => a[0] - b[0]), quotes]);
+
+  const put = ({ bucket, lines: given, words = [] }: { bucket: Bucket; lines?: string; words?: { line: number; words: string }[] }) => {
+    if (!(BUCKETS as readonly string[]).includes(bucket)) throw new Error(say("bucket: unknown", { bucket: String(bucket), buckets: BUCKETS.join(", ") }));
+    // Every put counts, refused or not.
+    const over = spent();
+    if (over) return over;
+    // The name comes first, so a page whose recipe gets sorted is never left without one.
+    if (!details.name) throw new Error(say("no name"));
+    if (words.length > 0 && bucket !== "ingredients") throw new Error(say("words: not ingredients"));
+    const indexes = given === undefined || String(given).trim() === "" ? [] : parse(given);
+    if (indexes.length === 0 && words.length === 0) throw new Error(say("lines: unreadable", { lines: "" }));
+    const found = words.map(({ line: n, words: w }) => {
+      const [i] = parse(String(n));
+      if (!flat(lines[i]).includes(flat(w))) throw new Error(say("words not on the line", { words: w, line: `line ${i + 1}: ${lines[i]}` }));
+      return { line: i, text: w.trim() };
+    });
+
+    // The recipe's name stays out of every bucket, yields and links stay out of the ingredients and steps,
+    // and the description ends where the ingredients begin.
+    const titleLine = nameLine();
+    const firstIngredient = Math.min(...[...owner].filter(([, p]) => p === "ingredients").map(([i]) => i));
+    const why = (i: number) =>
+      bucket === "unused" ? null
+      : i === titleLine ? "put: name"
+      : (bucket === "ingredients" || bucket === "steps") && aside(lines[i]) ? "put: aside"
+      : bucket === "description" && i > firstIngredient ? "put: below the ingredients"
+      : null;
+    const left = indexes.filter((i) => why(i) !== null);
+    const moving = indexes.filter((i) => !left.includes(i));
+    const line = (i: number) => `line ${i + 1}: ${lines[i]}${why(i) ? ` ${say(why(i)!)}` : ""}`;
+    if (moving.length === 0 && found.length === 0) throw new Error(say("put: left out", { bucket, lines: left.map(line).join("\n") }));
+
+    const before = state();
+    const took = new Map<Part, number[]>();
+    for (const i of moving) {
+      const from = owner.get(i);
+      if (from && from !== bucket) took.set(from, [...(took.get(from) ?? []), i]);
+      if (bucket === "unused") owner.delete(i);
+      else owner.set(i, bucket);
+    }
+    for (const i of left) if (why(i) === "put: aside") owner.delete(i);
+    // A line put in the ingredients whole drops the words copied from it; words copied from a line replace those before.
+    const whole = new Set(bucket === "ingredients" ? moving : []);
+    quotes = [...quotes.filter((q) => !whole.has(q.line) && !found.some((f) => f.line === q.line)), ...found];
+    if (state() === before) return say("put: already", { bucket, lines: numbers([...indexes, ...found.map((q) => q.line)]) });
+
+    const listed = [
+      ...indexes.map((i) => ({ i, text: why(i) || bucket === "unused" || !heads(i, bucket) ? line(i) : `${line(i)} ${say("put: heading")}` })),
+      ...found.map((q) => ({ i: q.line, text: `line ${q.line + 1}: ${q.text} ${say("in a sentence")}` })),
+    ].sort((a, b) => a.i - b.i);
+    const parts = [say("put", { bucket, lines: listed.map((l) => l.text).join("\n") })];
+    for (const [from, moved] of took) parts.push(say("moved", { from, bucket, lines: numbers(moved) }));
+    return parts.join("\n\n");
+  };
+
+  const set = (given: Details) => {
+    if (given.name !== undefined) {
+      const name = String(given.name).trim();
+      if (!name || (page.mentions(name).length === 0 && !flat(title ?? "").includes(flat(name)))) throw new Error(say("name: not on the page", { name }));
+      details.name = name;
+    }
+    for (const key of ["servings", "prepMinutes", "cookMinutes", "totalMinutes"] as const) {
+      if (given[key] !== undefined) (details as Record<string, unknown>)[key] = given[key];
+    }
+    let text = say("set", { details: detailsText() });
+    if (given.name !== undefined && onlyLinked(details.name!)) text += `\n\n${say("name: only a link", { name: details.name! })}`;
+    return text;
+  };
+
+  const tools = [
+    tool("put_lines", put),
+    tool("set_recipe_details", set),
+    tool("check_bucket", (args: { bucket: Bucket }) => spent() ?? checkBucket(args)),
+    tool("finish_recipe", () => {
+      if (!details.name && (owner.size > 0 || quotes.length > 0)) throw new Error(say("no name"));
+      finished = true;
+      return { text: say("done"), endJob: true };
+    }),
+  ];
+
+  const { session } = await runJob(llm, "recipebox-reader", say("start", { about }).trim(), tools, { files: { "page.md": file } });
+  // A model sometimes stops before it's done; it's told so once, in the same session.
+  if (!finished && session) await runJob(llm, "recipebox-reader", say("not finished"), tools, { files: { "page.md": file }, session });
+  if (!details.name) return null;
+
+  const built = build();
+  const recipe: PageRecipe = {
+    ...built.layout,
+    title: details.name,
+    servings: servingsFrom(details.servings),
+    prepMinutes: details.prepMinutes ?? null,
+    cookMinutes: details.cookMinutes ?? null,
+    totalMinutes: details.totalMinutes ?? null,
+  };
+  return {
+    recipe,
+    lines,
+    ingredientLines: built.ingredientLines,
+    ingredientParts: [...new Set(built.quotes.map((q) => q.line))],
+    stepLines: built.stepLines,
+    tipLines: built.tipLines,
+    descriptionLines: built.descriptionLines,
+  };
 }
 
 /** Reads a recipe from a page's text, or returns null when the page has none. */

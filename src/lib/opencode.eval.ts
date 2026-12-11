@@ -1,0 +1,97 @@
+/// <reference types="node" />
+// Runs a job through opencode the way the app does (src-tauri/src/opencode.rs), for the evals:
+// the same command and the same .opencode folder, with a small server standing in for the
+// app's /tool endpoint.
+
+import { spawn, type ChildProcess } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { AiJob } from "./api";
+
+export type Call = { name: string; arguments: unknown };
+export type Reply = { text: string; endJob: boolean };
+
+/** As config() in opencode.rs. */
+function config(job: AiJob) {
+  if (!job.service) return {};
+  return {
+    providers: {
+      "recipebox-service": {
+        name: "Recipe Box service",
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { baseURL: job.service.baseUrl },
+        models: { [job.model]: { name: job.model, capabilities: { tools: true, input: ["text"], output: ["text"] } } },
+        ...(job.service.apiKey ? { headers: { Authorization: `Bearer ${job.service.apiKey}` } } : {}),
+      },
+    },
+  };
+}
+
+/**
+ * Runs the job to the end, or until a reply ends it, answering each tool call with `answer`,
+ * and returns its session, or null when a reply ended it.
+ * `sandbox` is the folder opencode runs in, with the job's files; `output` gets opencode's stdout as it arrives.
+ */
+export async function runOpencode(job: AiJob, answer: (call: Call) => Promise<Reply>, sandbox: string, output?: (chunk: string) => void): Promise<string | null> {
+  let child: ChildProcess | null = null;
+  let session: string | null = null;
+  let ended = false;
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", async () => {
+      try {
+        const reply = await answer(JSON.parse(body));
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ text: reply.text }));
+        // As opencode.rs does once an answer ends the job.
+        if (reply.endJob) {
+          ended = true;
+          child?.kill("SIGKILL");
+        }
+      } catch (err) {
+        res.writeHead(500);
+        res.end(String(err));
+      }
+    });
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  const port = (server.address() as { port: number }).port;
+  // As in opencode.rs, the sandbox holds only this job's files.
+  rmSync(sandbox, { recursive: true, force: true });
+  mkdirSync(sandbox, { recursive: true });
+  for (const [name, text] of Object.entries(job.files ?? {})) writeFileSync(join(sandbox, name), text);
+  const model = job.service ? `recipebox-service/${job.model}` : job.model;
+  try {
+    await new Promise<void>((done, fail) => {
+      const args = ["run", "--standalone", "--agent", job.agent, "--format", "json", "-m", model, ...(job.session ? ["--session", job.session] : [])];
+      child = spawn("opencode", args, {
+        cwd: sandbox,
+        env: {
+          ...process.env,
+          OPENCODE_CONFIG_CONTENT: JSON.stringify(config(job)),
+          OPENCODE_CONFIG_DIR: resolve(".opencode"),
+          OPENCODE_DISABLE_CLAUDE_CODE: "1",
+          RECIPEBOX_TOOL_URL: `http://127.0.0.1:${port}/tool`,
+          RECIPEBOX_JOB: job.id,
+          PWD: sandbox,
+        },
+      });
+      let err = "";
+      child.stderr!.on("data", (chunk) => { err += chunk; });
+      // opencode reports a failed run on stdout, as a JSON event.
+      child.stdout!.on("data", (chunk) => {
+        session ??= /"sessionID":"([^"]+)"/.exec(String(chunk))?.[1] ?? null;
+        err = (err + chunk).slice(-4000);
+        output?.(String(chunk));
+      });
+      child.on("error", fail);
+      child.on("close", (code, signal) => (code === 0 || signal === "SIGKILL" ? done() : fail(new Error(`opencode failed (${code}): ${err.slice(-400)}`))));
+      child.stdin!.end(job.message);
+    });
+  } finally {
+    server.close();
+  }
+  return ended ? null : session;
+}

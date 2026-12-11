@@ -1,11 +1,11 @@
-//! The tools an AI job can use. Recipe Box's opencode plugin (opencode-plugin.js)
-//! gives them to the agent and posts each call to /tool on the extension server's
-//! port (see server.rs).
+//! Calls to the AI's tools. Recipe Box's opencode plugin (.opencode/plugin/recipebox.ts)
+//! declares the tools and posts each call to /tool on the extension server's port
+//! (see server.rs).
 //!
-//! The frontend defines each job's tools and does the work: a tool call arrives
-//! here, goes to the frontend as an `ai-tool-call` event, and the answer comes
-//! back through `resolve_tool_call`. Each job's id is the bearer token for its
-//! tools, so a request only reaches the tools of a job that is running.
+//! The frontend does the work: a tool call arrives here, goes to the frontend as an
+//! `ai-tool-call` event, and the answer comes back through `resolve_tool_call`.
+//! Each job's id is the bearer token for its calls, so a request only reaches a job
+//! that is running.
 //!
 //! An answer can also end its job: once a tool has the answer it asked for, the
 //! model's closing reply is only a wait, so the job stops there (see opencode.rs).
@@ -23,14 +23,6 @@ use tokio::sync::Notify;
 use crate::AppState;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
-
-#[derive(Deserialize, Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct ToolDef {
-    pub name: String,
-    pub description: String,
-    pub input_schema: Value,
-}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,22 +44,19 @@ struct ToolCall {
 
 #[derive(Default)]
 pub struct Jobs {
-    tools: Mutex<HashMap<String, Vec<ToolDef>>>,
     waiting: Mutex<HashMap<String, mpsc::Sender<ToolResult>>>,
     ends: Mutex<HashMap<String, Arc<Notify>>>,
 }
 
 impl Jobs {
-    /// Registers a job's tools, returning what signals that an answer ended it.
-    pub fn start(&self, job: &str, tools: Vec<ToolDef>) -> Arc<Notify> {
-        self.tools.lock().unwrap().insert(job.to_string(), tools);
+    /// Registers a running job, returning what signals that an answer ended it.
+    pub fn start(&self, job: &str) -> Arc<Notify> {
         let end = Arc::new(Notify::new());
         self.ends.lock().unwrap().insert(job.to_string(), end.clone());
         end
     }
 
     pub fn finish(&self, job: &str) {
-        self.tools.lock().unwrap().remove(job);
         self.ends.lock().unwrap().remove(job);
     }
 
@@ -88,15 +77,11 @@ pub struct CallRequest {
 /// Runs one tool call from the opencode plugin, for the job whose id is `token`.
 pub fn call(app: &AppHandle, token: Option<&str>, request: CallRequest) -> Result<String, String> {
     let jobs = &app.state::<AppState>().jobs;
-    let tools = token.and_then(|t| jobs.tools.lock().unwrap().get(t).cloned());
-    let Some(tools) = tools else {
+    let Some(job) = token.filter(|t| jobs.ends.lock().unwrap().contains_key(*t)) else {
         return Err("No AI job is running for this token".into());
     };
-    if !tools.iter().any(|t| t.name == request.name) {
-        return Err(format!("Unknown tool: {}", request.name));
-    }
     let call = ToolCall {
-        job: token.unwrap_or_default().to_string(),
+        job: job.to_string(),
         call: uuid::Uuid::new_v4().to_string(),
         name: request.name,
         arguments: request.arguments,

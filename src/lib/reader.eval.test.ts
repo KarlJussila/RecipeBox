@@ -9,17 +9,14 @@
 // RB_MODEL    model (default qwen3.5-4b-mtp)
 // RB_PAGES    page names to read, separated by spaces (default all labeled pages)
 // RB_RUN      a name for the run; answers are cached per run, so a new name asks again
-// RB_WARM     0 to ask each question in a job of its own instead of one warm session
 // RB_QUEUE    a folder shared by runs on several machines: each run takes the next page
 //             no run has taken yet, so faster machines read more of them
 //
 // opencode runs the way the app runs it (src-tauri/src/opencode.rs): the same
-// command, config, and plugin. Only the Tauri side is stood in for here.
+// command and .opencode folder. Only the Tauri side is stood in for here.
 
 import { createHash } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
-import { createServer } from "node:http";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, type Dirent } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
@@ -29,7 +26,6 @@ const OUT = join(homedir(), "rb-lab/app-eval");
 const SERVICE = process.env.RB_SERVICE ?? "http://127.0.0.1:1234/v1";
 const MODEL = process.env.RB_MODEL ?? "qwen3.5-4b-mtp";
 const RUN = process.env.RB_RUN ?? "1";
-const WARM = process.env.RB_WARM !== "0";
 /** Only replay saved answers: a question without one fails its page instead of asking the model. */
 const OFFLINE = process.env.RB_OFFLINE === "1";
 /**
@@ -52,9 +48,6 @@ function claim(name: string): boolean {
   }
 }
 
-interface Job { id: string; model: string; service: { baseUrl: string; apiKey: string } | null; instructions: string; message: string }
-interface ToolDef { name: string; description: string; inputSchema: unknown }
-type Call = { name: string; arguments: unknown };
 
 const bridge = vi.hoisted(() => ({
   /** As with Tauri events, every job's listener hears every call. */
@@ -69,7 +62,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 vi.mock("./api", () => ({
   api: {
-    opencodeRun: (job: Job, tools: ToolDef[]) => track(opencodeRun(job, tools)),
+    opencodeRun: (job: AiJob) => track(opencodeRun(job)),
     resolveToolCall: (call: string, reply: { text: string; endJob: boolean }) => {
       bridge.waiting.get(call)?.(reply);
       bridge.waiting.delete(call);
@@ -77,6 +70,8 @@ vi.mock("./api", () => ({
   },
 }));
 
+import type { AiJob, JobEnd } from "./api";
+import { runOpencode, type Call } from "./opencode.eval";
 import { extractFromHtml, readablePage, readableText } from "./extract/page";
 import { headingText } from "./page-lines";
 import { readPage, type Reading } from "./reader";
@@ -85,32 +80,12 @@ import { readPage, type Reading } from "./reader";
 // The app's side of a job, with answers cached per run
 
 /** Hands one call to the job's tools, the way tools.rs does, and returns the reply. */
-function dispatch(job: Job, call: Call): Promise<{ text: string; endJob: boolean }> {
+function dispatch(job: AiJob, call: Call): Promise<{ text: string; endJob: boolean }> {
   const id = crypto.randomUUID();
   return new Promise((resolve) => {
     bridge.waiting.set(id, resolve);
     bridge.listeners.forEach((listener) => listener({ payload: { job: job.id, call: id, ...call } }));
   });
-}
-
-/** As config() in opencode.rs. */
-function config(job: Job, tools: ToolDef[]) {
-  const permission = Object.fromEntries([["*", "deny"], ...tools.map((t) => [t.name, "allow"])]);
-  const config: Record<string, unknown> = {
-    agent: { recipebox: { mode: "primary", prompt: job.instructions, steps: 20, permission }, title: { disable: true } },
-  };
-  if (job.service) {
-    config.providers = {
-      "recipebox-service": {
-        name: "Recipe Box service",
-        package: "@opencode/ai/providers/openai-compatible",
-        settings: { baseURL: job.service.baseUrl },
-        models: { [job.model]: { name: job.model, capabilities: { tools: true, input: ["text"], output: ["text"] } } },
-        ...(job.service.apiKey ? { headers: { Authorization: `Bearer ${job.service.apiKey}` } } : {}),
-      },
-    };
-  }
-  return config;
 }
 
 const cachePath = join(OUT, "cache.json");
@@ -120,8 +95,8 @@ let modelSeconds = 0;
  * Jobs still running. The reader moves on once a job's answer arrives, before opencode
  * exits and the answers are saved, so the run waits for them before it ends.
  */
-const running = new Set<Promise<string>>();
-function track(job: Promise<string>): Promise<string> {
+const running = new Set<Promise<JobEnd>>();
+function track(job: Promise<JobEnd>): Promise<JobEnd> {
   running.add(job);
   void job.finally(() => running.delete(job)).catch(() => {});
   return job;
@@ -132,8 +107,16 @@ let currentPage = "";
 /** How often each job has been asked in this run, so asking again gets a new answer. */
 const asked = new Map<string, number>();
 
-async function opencodeRun(job: Job, tools: ToolDef[]): Promise<string> {
-  const same = createHash("sha1").update(JSON.stringify([RUN, job.model, SAVE_AS ?? job.service?.baseUrl, job.instructions, job.message, tools])).digest("hex");
+/** What the model reads besides the page: everything in .opencode. A change to any of it asks again. */
+const agentText = () =>
+  (readdirSync(".opencode", { recursive: true, withFileTypes: true }) as Dirent[])
+    .filter((f) => f.isFile())
+    .map((f) => join(f.parentPath, f.name))
+    .sort()
+    .map((f) => [f, readFileSync(f, "utf8")]);
+
+async function opencodeRun(job: AiJob): Promise<JobEnd> {
+  const same = createHash("sha1").update(JSON.stringify([RUN, job.model, SAVE_AS ?? job.service?.baseUrl, job.agent, agentText(), job.message, job.files])).digest("hex");
   const n = (asked.get(same) ?? 0) + 1;
   asked.set(same, n);
   const key = n === 1 ? same : `${same}#${n}`;
@@ -146,71 +129,29 @@ async function opencodeRun(job: Job, tools: ToolDef[]): Promise<string> {
       pushback.push({ page: currentPage, tool: call.name, text: reply.text });
     }
     // If the checks have changed since and the saved answers stop short, the reader asks again.
-    return "";
+    return { text: "", session: null };
   }
   if (OFFLINE) throw new Error(`not saved: ${job.message.split("\n").at(-1)?.slice(0, 120)}`);
 
   const calls: Call[] = [];
-  let child: ChildProcess | null = null;
   const started = Date.now();
-  const server = createServer((req, res) => {
-    let body = "";
-    req.on("data", (chunk) => { body += chunk; });
-    req.on("end", async () => {
-      try {
-        const call: Call = JSON.parse(body);
-        calls.push(call);
-        const reply = await dispatch(job, call);
-        if (!reply.endJob && !reply.text.startsWith("Got it.")) pushback.push({ page: currentPage, tool: call.name, text: reply.text });
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ text: reply.text }));
-        // As opencode.rs does once an answer ends the job.
-        if (reply.endJob) child?.kill("SIGKILL");
-      } catch (err) {
-        res.writeHead(500);
-        res.end(String(err));
-      }
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as { port: number }).port;
-  const dir = join(OUT, "opencode");
-  mkdirSync(join(dir, "config/plugin"), { recursive: true });
-  mkdirSync(join(dir, "sandbox"), { recursive: true });
-  copyFileSync("src-tauri/src/opencode-plugin.js", join(dir, "config/plugin/recipebox.js"));
-  const model = job.service ? `recipebox-service/${job.model}` : job.model;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      child = spawn("opencode", ["run", "--standalone", "--agent", "recipebox", "--format", "json", "-m", model], {
-        cwd: join(dir, "sandbox"),
-        env: {
-          ...process.env,
-          OPENCODE_CONFIG_CONTENT: JSON.stringify(config(job, tools)),
-          OPENCODE_CONFIG_DIR: join(dir, "config"),
-          RECIPEBOX_TOOLS: JSON.stringify(tools),
-          RECIPEBOX_TOOL_URL: `http://127.0.0.1:${port}/tool`,
-          RECIPEBOX_JOB: job.id,
-          PWD: join(dir, "sandbox"),
-        },
-      });
-      let err = "";
-      child.stderr!.on("data", (chunk) => { err += chunk; });
-      // opencode reports a failed run on stdout, as a JSON event.
-      child.stdout!.on("data", (chunk) => { err = (err + chunk).slice(-4000); });
-      child.on("error", reject);
-      child.on("close", (code, signal) => (code === 0 || signal === "SIGKILL" ? resolve() : reject(new Error(`opencode failed (${code}): ${err.slice(-400)}`))));
-      child.stdin!.end(job.message);
-    });
-  } finally {
-    server.close();
-  }
+  // opencode's events for each page, to see how the model read it.
+  const log = join(OUT, "logs", RUN);
+  mkdirSync(log, { recursive: true });
+  const page = currentPage;
+  const session = await runOpencode(job, async (call) => {
+    calls.push(call);
+    const reply = await dispatch(job, call);
+    if (!reply.endJob && !reply.text.startsWith("Got it.")) pushback.push({ page: currentPage, tool: call.name, text: reply.text });
+    return reply;
+  }, join(OUT, "opencode/sandbox"), (chunk) => appendFileSync(join(log, `${page}.jsonl`), chunk));
   const secs = (Date.now() - started) / 1000;
   modelSeconds += secs;
   cache[key] = { calls, secs };
   // Another run, like one on a second machine, may have saved answers since: keep theirs too.
   const saved = existsSync(cachePath) ? JSON.parse(readFileSync(cachePath, "utf8")) : {};
   writeFileSync(cachePath, JSON.stringify({ ...saved, ...cache }));
-  return "";
+  return { text: "", session };
 }
 
 // ---------------------------------------------------------------------------
@@ -283,7 +224,8 @@ describe.runIf(process.env.RB_EVAL)("reading labeled pages", () => {
   test("reads each page's first recipe", async () => {
     mkdirSync(OUT, { recursive: true });
     const pages = labeledPages();
-    const names = process.env.RB_PAGES?.split(/\s+/).filter(Boolean) ?? [...pages.keys()];
+    const picked = (process.env.RB_PAGES ?? "").split(/\s+/).filter(Boolean);
+    const names = picked.length > 0 ? picked : [...pages.keys()];
     const llm = SERVICE === "none"
       ? { provider: "opencode" as const, baseUrl: "", apiKey: "", model: MODEL }
       : { provider: "api" as const, baseUrl: SERVICE, apiKey: "", model: MODEL };
@@ -302,7 +244,7 @@ describe.runIf(process.env.RB_EVAL)("reading labeled pages", () => {
       let reading;
       try {
         const readable = readablePage(doc);
-        reading = await readPage(llm, readable.text, draft.title || null, draft.sourceUrl, { warm: WARM, links: readable.links });
+        reading = await readPage(llm, readable.text, draft.title || null, draft.sourceUrl, { links: readable.links });
       } catch (err) {
         if (!OFFLINE || String(err).indexOf("not saved") < 0) throw err;
         say(`${name.padEnd(22)} ${String(err).replace(/^Error: /, "")}`);
@@ -315,12 +257,16 @@ describe.runIf(process.env.RB_EVAL)("reading labeled pages", () => {
       const titles = [...lines.filter((_, i) => { const l = labels[i]; return l && l !== "*" && l.includes("title"); }), ...(draft.title ? [draft.title] : [])];
       const titleRight = !reading || titles.length === 0 || titles.some((t) => letters(t).includes(letters(reading.recipe.title)));
       const steps = score(reading, labels, "step", reading?.stepLines ?? []);
-      const intro = reading?.descriptionLine ?? null;
-      // "description" marks a paragraph about the dish, which the page shouldn't be read without;
-      // "description-ok" a line that's fine to take, though none is fine too.
-      const introWanted = labels.some((l) => l && l !== "*" && l.includes("description"));
-      const introRight =
-        intro === null ? !introWanted : labels[intro] === "*" || (labels[intro] ?? []).some((x) => x === "description" || x === "description-ok");
+      const intro = reading?.descriptionLines ?? [];
+      // The description is the author's lead-in: the lines labeled "intro" (and the older, narrower
+      // "description" and "description-ok"). It's right when it takes only lead-in lines, and takes
+      // some when the page has a lead-in. The report shows how many of the lead-in's lines it took.
+      // A page with no recipe has nothing to describe, so its description isn't scored.
+      const has = (i: number, ...parts: string[]) => { const l = labels[i]; return l === "*" || (!!l && parts.some((p) => l.includes(p))); };
+      const recipeWanted = labels.some((_, i) => labels[i] !== "*" && has(i, "ingredient", "step"));
+      const leadIn = (i: number) => has(i, "intro", "description", "description-ok");
+      const leadInLines = labels.flatMap((l, i) => (l && l !== "*" && leadIn(i) ? [i] : []));
+      const introRight = !recipeWanted || (intro.length === 0 ? leadInLines.length === 0 : intro.every(leadIn));
       const unlabeled = labels.filter((l) => l === null).length;
 
       const wrongIngredients = ingredients.missing.length + ingredients.extra.length > 0;
@@ -334,7 +280,7 @@ describe.runIf(process.env.RB_EVAL)("reading labeled pages", () => {
       say(
         `${name.padEnd(22)} ${(modelSeconds - before).toFixed(1).padStart(5)}s  ` +
           `ingredients −${ingredients.missing.length} +${ingredients.extra.length}  steps −${steps.missing.length} +${steps.extra.length}  ` +
-          `description ${introRight ? "ok" : "wrong"}` + (unlabeled ? `  (${unlabeled} unlabeled lines)` : "") +
+          `description ${!recipeWanted ? "-" : introRight ? "ok" : "wrong"}${leadInLines.length ? ` (${intro.filter(leadIn).length} of ${leadInLines.length} lead-in lines)` : ""}` + (unlabeled ? `  (${unlabeled} unlabeled lines)` : "") +
           (reading ? `  “${reading.recipe.title}”${titleRight ? "" : " WRONG TITLE"}  serves ${reading.recipe.servings ?? "-"}` : "  NO RECIPE"),
       );
       const show = (what: string, list: number[]) => list.slice(0, 4).forEach((i) => say(`${"".padEnd(26)}${what} ${i + 1}: ${lines[i].slice(0, 80)}`));
@@ -342,7 +288,7 @@ describe.runIf(process.env.RB_EVAL)("reading labeled pages", () => {
       show("extra ingredient  ", ingredients.extra);
       show("missing step      ", steps.missing);
       show("extra step        ", steps.extra);
-      if (!introRight) say(`${"".padEnd(26)}description: ${intro === null ? "none" : `${intro + 1}: ${lines[intro].slice(0, 80)}`}`);
+      if (!introRight) say(`${"".padEnd(26)}description: ${intro.length === 0 ? "none" : intro.filter((i) => !leadIn(i)).map((i) => `${i + 1}: ${lines[i].slice(0, 60)}`).join(" | ")}`);
     }
     await Promise.allSettled([...running]);
     say(

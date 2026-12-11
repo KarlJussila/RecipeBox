@@ -58,7 +58,8 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../extension/": "extension/"
+      "../extension/": "extension/",
+      "../.opencode/": ".opencode/"
     },
     "macOS": {
       "minimumSystemVersion": "12.0",
