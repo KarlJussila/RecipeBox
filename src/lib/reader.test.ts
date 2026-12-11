@@ -197,14 +197,6 @@ test("sends back lines it can't read, a line page.md doesn't have, and a range g
   ]);
 });
 
-test("ends the job after thirty calls of any kind", async () => {
-  model(Array.from({ length: 40 }, () => ["set_recipe_details", { name: "Carrot Cake" }] as Call));
-  await readPage(llm, PAGE, null, null);
-  expect(bridge.replies).toHaveLength(31);
-  expect(bridge.replies.at(-1)).toMatchObject({ endJob: true, text: expect.stringContaining("Recipe Box has kept the recipe as it is now.") });
-  expect(bridge.run).toHaveBeenCalledTimes(1);
-});
-
 test("tells a model that stops before the recipe is saved what's missing, once, in the same session", async () => {
   model(pie().slice(0, 1), pie().slice(1));
   const reading = await readPage(llm, PAGE, null, null);
@@ -225,13 +217,10 @@ test("sorts lines before the name, and asks for a name a recipe lacks", async ()
   expect(reading).toMatchObject({ ingredientLines: [3, 4, 8, 9], descriptionLines: [0] });
 });
 
-test("returns nothing for a page the model finds no recipe on", async () => {
-  model([], []);
+test("takes a model that saves nothing at its word that the page has no recipe", async () => {
+  model([]);
   expect(await readPage(llm, PAGE, null, null)).toBeNull();
-  expect(bridge.run).toHaveBeenCalledTimes(2);
-  expect(bridge.run.mock.calls[1][0].message).toBe(
-    "The recipe isn't saved yet. It has no name yet. Nothing is in ingredients or steps yet. Carry on from where you stopped.",
-  );
+  expect(bridge.run).toHaveBeenCalledTimes(1);
 });
 
 test("saves a name copied with a slip as the page writes it", async () => {

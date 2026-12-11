@@ -14,7 +14,7 @@
 // from .opencode/plugin/recipebox.ts, and the messages from .opencode/messages/reader.md.
 
 import type { LlmSettings } from "./api";
-import { runJob, tool, type ToolReply } from "./llm";
+import { runJob, tool } from "./llm";
 import { reader as say } from "./messages";
 import { PageLines, flat, type Match } from "./page-lines";
 import type { ReadablePage } from "./extract/page";
@@ -52,8 +52,6 @@ interface Details {
   totalMinutes?: number | null;
 }
 
-/** Calls a job may make before Recipe Box keeps the recipe as it is. */
-const MOST_CALLS = 30;
 /** How alike a model's words must be to the page's to be taken as a slip in copying them, unless only one letter is off. */
 const NEAR = 0.85;
 /** How many of a line's words a reply shows. */
@@ -94,8 +92,6 @@ export async function readPage(
   const details: Details = {};
   /** Names and quoted words sent back or corrected once, as flat text, so a second try is kept as given. */
   const insisted = new Set<string>();
-  let calls = 0;
-  let ended = false;
 
   const inPart = (part: Part) => [...owner].filter(([, p]) => p === part).map(([i]) => i);
   const firstIngredient = () => Math.min(...inPart("ingredients"));
@@ -180,13 +176,6 @@ export async function readPage(
     return rows.length === 0 ? say("check: empty", { bucket }) : say("check", { bucket, lines: rows.map((r) => r.text).join("\n") });
   };
 
-  /** Ends the job once it's made too many calls, so a model stuck repeating itself stops. */
-  const spent = (): ToolReply | null => {
-    if (++calls <= MOST_CALLS) return null;
-    ended = true;
-    return { text: say("kept as is"), endJob: true };
-  };
-
   /** Line numbers from the model, like "8-9, 17-19, 24", as indexes into the page's lines. "none" is no lines. */
   const parse = (given: string): number[] => {
     const raw = String(given ?? "");
@@ -241,9 +230,6 @@ export async function readPage(
 
   const put = ({ bucket, lines: given }: { bucket: Bucket; lines?: string }) => {
     if (!(BUCKETS as readonly string[]).includes(bucket)) throw unknownBucket(bucket, BUCKETS);
-    // Every call counts, refused or not.
-    const over = spent();
-    if (over) return over;
     const indexes = parse(given ?? "");
 
     if (bucket === "unused") {
@@ -296,8 +282,6 @@ export async function readPage(
   };
 
   const add = ({ line: given, text }: { line: number; text: string }) => {
-    const over = spent();
-    if (over) return over;
     const [i] = parse(String(given ?? ""));
     if (i === undefined) throw new Error(say("lines: unreadable", { lines: String(given ?? "") }));
     const words = String(text ?? "").trim();
@@ -312,8 +296,6 @@ export async function readPage(
   };
 
   const set = (given: Details) => {
-    const over = spent();
-    if (over) return over;
     let corrected = false;
     if (given.name !== undefined) {
       const name = String(given.name).trim();
@@ -345,13 +327,15 @@ export async function readPage(
     tool("put_lines", put),
     tool("add_ingredient", add),
     tool("set_recipe_details", set),
-    tool("check_bucket", (args: { bucket: Bucket }) => spent() ?? checkBucket(args)),
+    tool("check_bucket", checkBucket),
   ];
 
   const { session } = await runJob(llm, "recipebox-reader", say("start", { about }).trim(), tools, { files: { "page.md": file } });
   // A model sometimes stops before it's done; it's told what's missing once, in the same session.
+  // One that saved nothing found no recipe on the page.
   const lacking = missing();
-  if (!ended && session && lacking.length > 0) {
+  const nothing = !details.name && owner.size === 0 && quotes.length === 0;
+  if (session && !nothing && lacking.length > 0) {
     await runJob(llm, "recipebox-reader", say("not finished", { missing: lacking.join(" ") }), tools, { files: { "page.md": file }, session });
   }
   if (!details.name) return null;

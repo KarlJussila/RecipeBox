@@ -99,10 +99,6 @@ Give the ingredient's words, copied from the line.
 
 The page's {line} doesn't have "{words}" in it. Copy the ingredient's words from that line.
 
-## kept as is
-
-Recipe Box has kept the recipe as it is now. Done.
-
 ## details
 
 Name: {name}. Serves: {servings}. Prep: {prep}. Cook: {cook}. Total: {total}.
