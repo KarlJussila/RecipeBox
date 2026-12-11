@@ -62,6 +62,9 @@ export async function runOpencode(job: AiJob, answer: (call: Call) => Promise<Re
   rmSync(sandbox, { recursive: true, force: true });
   mkdirSync(sandbox, { recursive: true });
   for (const [name, text] of Object.entries(job.files ?? {})) writeFileSync(join(sandbox, name), text);
+  const home = join(sandbox, "..", "opencode-home");
+  rmSync(home, { recursive: true, force: true });
+  mkdirSync(home, { recursive: true });
   const model = job.service ? `recipebox-service/${job.model}` : job.model;
   try {
     await new Promise<void>((done, fail) => {
@@ -73,6 +76,8 @@ export async function runOpencode(job: AiJob, answer: (call: Call) => Promise<Re
           OPENCODE_CONFIG_CONTENT: JSON.stringify(config(job)),
           OPENCODE_CONFIG_DIR: resolve(".opencode"),
           OPENCODE_DISABLE_CLAUDE_CODE: "1",
+          OPENCODE_TEST_HOME: home,
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1",
           RECIPEBOX_TOOL_URL: `http://127.0.0.1:${port}/tool`,
           RECIPEBOX_JOB: job.id,
           PWD: sandbox,
