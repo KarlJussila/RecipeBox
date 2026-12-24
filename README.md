@@ -4,6 +4,12 @@ A desktop recipe collection that works offline. Recipes are saved from cooking
 websites with one click, then searched, tagged, and read in a clean,
 print-friendly layout.
 
+![The recipe collection, with the newest recipe at the top](docs/screenshots/library.webp)
+
+| Filter by tag | Read a recipe | Cook one step at a time |
+|---|---|---|
+| ![Italian recipes only](docs/screenshots/tags.webp) | ![A recipe beside its ingredients](docs/screenshots/recipe.webp) | ![The first step in large type, with the ingredients beside it](docs/screenshots/cooking.webp) |
+
 - **Tauri 2** app (Rust backend, React + Tailwind frontend), so it's small and native on macOS and Linux.
 - Recipes live in a local **SQLite** database with full-text search. Photos are downloaded, so everything works offline.
 - A **Chrome extension** sends the page you're looking at to the app. Because it reads the page from your own logged-in browser, subscription sites like NYT Cooking work.
