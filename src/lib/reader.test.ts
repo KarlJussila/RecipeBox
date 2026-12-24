@@ -144,6 +144,19 @@ test("shows the name's line in the category it was put in, though the recipe lea
   expect(reading?.descriptionLines).toEqual([0]);
 });
 
+test("keeps a description that has the recipe's name in it, when no line is just the name", async () => {
+  model([
+    ["set_recipe_details", { name: "Family sugar cookie recipe" }],
+    ["set_category", { category: "description", lines: "1" }],
+    ["set_category", { category: "ingredients", lines: "4" }],
+    ["set_category", { category: "steps", lines: "6" }],
+  ]);
+  const page = "A family sugar cookie recipe passed down from generation to generation.\nRecipe Source: Grandma\n## ingredients\n- 1 cup milk\n## instructions\n1. Roll out the dough.";
+  const reading = await readPage(MODEL, page, null, null);
+  expect(reading?.recipe.description).toBe("A family sugar cookie recipe passed down from generation to generation.");
+  expect(reading?.recipe.unused).toContain("Recipe Source: Grandma");
+});
+
 test("replaces a category's lines, taking them out of any other but ingredients and steps", async () => {
   const page = "Cake\n- 1 cup flour\n- 1 egg\n1. Mix.\n1. Bake.\nLet cool before frosting.\nPosted by Nettie";
   model([

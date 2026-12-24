@@ -115,6 +115,7 @@ export async function readPage(
     [...(owner.get(i) ?? [])].filter((p) => p !== part && !(SHARED.includes(p) && SHARED.includes(part)));
   const firstIngredient = () => Math.min(...inPart("ingredients"));
 
+  const mostlyName = (i: number) => flat(lines[i]).length <= flat(details.name ?? "").length + 20;
   /**
    * The line the recipe's name is on: of the lines that are mostly the name, the last one before
    * the recipe's first sorted line, or the first one when nothing is sorted yet.
@@ -122,7 +123,7 @@ export async function readPage(
   const nameLine = () => {
     if (!details.name) return null;
     const all = page.mentions(details.name);
-    const short = all.filter((i) => flat(lines[i]).length <= flat(details.name!).length + 20);
+    const short = all.filter(mostlyName);
     const mentions = short.length > 0 ? short : all;
     if (owner.size === 0) return mentions[0] ?? null;
     const first = Math.min(...owner.keys());
@@ -144,11 +145,11 @@ export async function readPage(
     return isIn(i - 1, part) && isIn(i + 1, part);
   };
 
-  /** Where each part's items are, from the categories, as layOut and the eval take them. The name's line is in none. */
+  /** Where each part's items are, from the categories, as layOut and the eval take them. The name's line is in none, unless it's a paragraph that mentions the name. */
   const build = () => {
     const titleLine = nameLine();
     const items = (part: Part) =>
-      inPart(part).filter((i) => i !== titleLine && !heads(i, part)).sort((a, b) => a - b);
+      inPart(part).filter((i) => !(i === titleLine && mostlyName(i)) && !heads(i, part)).sort((a, b) => a - b);
     const ingredientLines = items("ingredients");
     const stepLines = items("steps");
     const tipLines = items("notes");
