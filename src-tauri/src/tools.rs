@@ -4,11 +4,11 @@
 //!
 //! The frontend does the work: a tool call arrives here, goes to the frontend as an
 //! `ai-tool-call` event, and the answer comes back through `resolve_tool_call`.
-//! Each job's id is the bearer token for its calls, so a request only reaches a job
-//! that is running.
+//! A call names its opencode session, which says which running job it's for, and carries a
+//! key that only the app's opencode server is given.
 //!
 //! An answer can also end its job: once a tool has the answer it asked for, the
-//! model's closing reply is only a wait, so the job stops there (see opencode.rs).
+//! model's closing reply is only a wait, so the job stops there (see jobs.rs).
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -42,22 +42,62 @@ struct ToolCall {
     arguments: Value,
 }
 
-#[derive(Default)]
-pub struct Jobs {
+pub struct Tools {
+    /// Where opencode's plugin sends calls, and the key it sends with them.
+    pub url: String,
+    pub key: String,
     waiting: Mutex<HashMap<String, mpsc::Sender<ToolResult>>>,
-    ends: Mutex<HashMap<String, Arc<Notify>>>,
+    /// The running jobs, by session.
+    jobs: Mutex<HashMap<String, Entry>>,
 }
 
-impl Jobs {
-    /// Registers a running job, returning what signals that an answer ended it.
-    pub fn start(&self, job: &str) -> Arc<Notify> {
+struct Entry {
+    job: String,
+    end: Arc<Notify>,
+}
+
+impl Default for Tools {
+    fn default() -> Self {
+        Tools { url: format!("http://127.0.0.1:{}/tool", crate::server::PORT), key: uuid::Uuid::new_v4().simple().to_string(), waiting: Default::default(), jobs: Default::default() }
+    }
+}
+
+/// A job whose tool calls are answered until this is dropped.
+pub struct Running<'a> {
+    tools: &'a Tools,
+    session: String,
+    end: Arc<Notify>,
+}
+
+impl Running<'_> {
+    /// Waits until an answer ends the job.
+    pub async fn ended(&self) {
+        self.end.notified().await;
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.tools.jobs.lock().unwrap().remove(&self.session);
+    }
+}
+
+impl Tools {
+    /// Answers the session's tool calls for this job.
+    pub fn start(&self, job: &str, session: &str) -> Running<'_> {
         let end = Arc::new(Notify::new());
-        self.ends.lock().unwrap().insert(job.to_string(), end.clone());
-        end
+        self.jobs.lock().unwrap().insert(session.to_string(), Entry { job: job.to_string(), end: end.clone() });
+        Running { tools: self, session: session.to_string(), end }
     }
 
-    pub fn finish(&self, job: &str) {
-        self.ends.lock().unwrap().remove(job);
+    /// The running job a call is for, and what ends it.
+    pub fn job(&self, key: Option<&str>, session: &str) -> Result<(String, Arc<Notify>), String> {
+        if key != Some(self.key.as_str()) {
+            return Err("Only Recipe Box's own opencode can use its tools".into());
+        }
+        let jobs = self.jobs.lock().unwrap();
+        let entry = jobs.get(session).ok_or("No AI job is running in this session")?;
+        Ok((entry.job.clone(), entry.end.clone()))
     }
 
     pub fn resolve(&self, call: &str, result: ToolResult) {
@@ -69,46 +109,37 @@ impl Jobs {
 
 #[derive(Deserialize)]
 pub struct CallRequest {
+    session: String,
     name: String,
     #[serde(default)]
     arguments: Value,
 }
 
-/// Runs one tool call from the opencode plugin, for the job whose id is `token`.
-pub fn call(app: &AppHandle, token: Option<&str>, request: CallRequest) -> Result<String, String> {
-    let jobs = &app.state::<AppState>().jobs;
-    let Some(job) = token.filter(|t| jobs.ends.lock().unwrap().contains_key(*t)) else {
-        return Err("No AI job is running for this token".into());
-    };
-    let call = ToolCall {
-        job: job.to_string(),
-        call: uuid::Uuid::new_v4().to_string(),
-        name: request.name,
-        arguments: request.arguments,
-    };
-    let job = call.job.clone();
+/// Runs one tool call from the opencode plugin.
+pub fn call(app: &AppHandle, key: Option<&str>, request: CallRequest) -> Result<String, String> {
+    let tools = &app.state::<AppState>().tools;
+    let (job, end) = tools.job(key, &request.session)?;
+    let call = ToolCall { job, call: uuid::Uuid::new_v4().to_string(), name: request.name, arguments: request.arguments };
     let result = run_tool(app, call);
     if result.end_job {
-        if let Some(end) = jobs.ends.lock().unwrap().get(&job) {
-            end.notify_one();
-        }
+        end.notify_one();
     }
     Ok(result.text)
 }
 
 fn run_tool(app: &AppHandle, call: ToolCall) -> ToolResult {
-    let jobs = &app.state::<AppState>().jobs;
+    let tools = &app.state::<AppState>().tools;
     let (tx, rx) = mpsc::channel();
-    jobs.waiting.lock().unwrap().insert(call.call.clone(), tx);
+    tools.waiting.lock().unwrap().insert(call.call.clone(), tx);
     let id = call.call.clone();
     if app.emit("ai-tool-call", call).is_err() {
-        jobs.waiting.lock().unwrap().remove(&id);
+        tools.waiting.lock().unwrap().remove(&id);
         return ToolResult { text: "Recipe Box couldn't run the tool".into(), end_job: false };
     }
     match rx.recv_timeout(CALL_TIMEOUT) {
         Ok(result) => result,
         Err(_) => {
-            jobs.waiting.lock().unwrap().remove(&id);
+            tools.waiting.lock().unwrap().remove(&id);
             ToolResult { text: "Recipe Box didn't answer in time".into(), end_job: false }
         }
     }

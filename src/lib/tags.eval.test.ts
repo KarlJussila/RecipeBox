@@ -10,8 +10,8 @@
 // RB_RECIPES  recipe titles, separated by "|" (default three with a known answer)
 // RB_RUN      a name for the run's folder in ~/rb-lab/app-eval/tags
 //
-// opencode runs the way the app runs it (src-tauri/src/opencode.rs): the same command
-// and .opencode folder. Each job's opencode events are saved as they arrive.
+// opencode runs the way the app runs it (see opencode.eval.ts), with the same .opencode
+// folder. Each job's opencode events are saved as they arrive.
 
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -52,7 +52,7 @@ import { runOpencode } from "./opencode.eval";
 /** The job's opencode events, saved as they arrive. */
 let eventLog = "";
 
-/** As run() in opencode.rs, with tools.rs's side done by the bridge. */
+/** As run() in jobs.rs, with tools.rs's side done by the bridge. */
 async function opencodeRun(job: AiJob): Promise<JobEnd> {
   const session = await runOpencode(job, SERVICE!, (call) => new Promise((reply) => {
     const id = crypto.randomUUID();

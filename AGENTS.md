@@ -5,7 +5,8 @@
   existing files, since the recipes there can't be thrown away. `.recipebox` files from older versions must keep
   importing too (`recipe_file.rs`).
 - To move to another opencode version, change it with its sizes and checksums in `install.rs`, then run
-  `cargo test -- --ignored`, which downloads it and tries the requests in `accounts.rs`. No model is called.
+  `cargo test -- --ignored`, which downloads it and tries the requests in `accounts.rs` and `jobs.rs`. No model is called:
+  a made-up AI service answers the jobs.
 - WebKitGTK on Linux can deadlock or flash when compositing layers come and go in the recipe grid. Keep
   `backdrop-filter`, `will-change`, and animated `transform` or `opacity` out of grid cards, or hold them still
   while scrolling.

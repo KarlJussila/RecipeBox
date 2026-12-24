@@ -1,39 +1,13 @@
 //! The accounts and models in Settings. opencode knows how to sign in to each AI service and
-//! which models it has, so Settings asks a private opencode server for both. The server runs
-//! while the AI settings are open: it also receives the browser's answer when someone signs in.
-//! opencode saves the sign-ins in the app's data folder, where the jobs find them.
-
-use std::path::Path;
-use std::process::Stdio;
-use std::time::Duration;
+//! which models it has, so Settings asks the app's opencode server for both. The server also
+//! receives the browser's answer when someone signs in, and saves the sign-ins in the app's
+//! data folder.
 
 use reqwest::Method;
 use serde::Serialize;
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, ChildStdout};
-use tokio::sync::Mutex;
 
-const START_TIMEOUT: Duration = Duration::from_secs(30);
-/// A new server lists nothing until its plugins have loaded. opencode's own commands wait this long too.
-const PLUGINS_TIMEOUT: Duration = Duration::from_secs(5);
-
-struct Server {
-    // Stops when dropped, and when the app quits, since the server ends once its stdin closes.
-    child: Child,
-    /// Held open so the server can still write to it.
-    _stdout: BufReader<ChildStdout>,
-    address: Address,
-}
-
-#[derive(Clone)]
-struct Address {
-    url: String,
-    password: String,
-}
-
-#[derive(Default)]
-pub struct Accounts(Mutex<Option<Server>>);
+use crate::opencode::Address;
 
 /// A model that can do the app's jobs.
 #[derive(Serialize, Debug, PartialEq)]
@@ -47,107 +21,21 @@ pub struct Model {
     integration: Option<String>,
 }
 
-impl Accounts {
-    /// Asks opencode's API about accounts. Only the requests Settings needs are let through:
-    /// others would hand saved keys to the window, or run things.
-    pub async fn request(&self, data_dir: &Path, agent_dir: &Path, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
-        if !allowed(method, path) {
-            return Err(format!("Not allowed: {method} {path}"));
-        }
-        let address = self.address(data_dir, agent_dir).await?;
-        let method = Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
-        send(&address, method, path, body).await
+/// Asks opencode's API about accounts. Only the requests Settings needs are let through:
+/// others would hand saved keys to the window, or run things.
+pub async fn request(opencode: &Address, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+    if !allowed(method, path) {
+        return Err(format!("Not allowed: {method} {path}"));
     }
-
-    /// The models that can be used now, with the signed-in accounts or without one.
-    pub async fn models(&self, data_dir: &Path, agent_dir: &Path) -> Result<Vec<Model>, String> {
-        let address = self.address(data_dir, agent_dir).await?;
-        let models = send(&address, Method::GET, "/api/model", None).await?;
-        let providers = send(&address, Method::GET, "/api/provider", None).await?;
-        Ok(usable(&models, &providers))
-    }
-
-    pub async fn close(&self) {
-        self.0.lock().await.take();
-    }
-
-    /// The running server's address, starting it if needed.
-    async fn address(&self, data_dir: &Path, agent_dir: &Path) -> Result<Address, String> {
-        let mut server = self.0.lock().await;
-        if let Some(running) = server.as_mut()
-            && matches!(running.child.try_wait(), Ok(None))
-        {
-            return Ok(running.address.clone());
-        }
-        let started = start(data_dir, agent_dir).await?;
-        let address = started.address.clone();
-        *server = Some(started);
-        Ok(address)
-    }
+    let method = Method::from_bytes(method.as_bytes()).map_err(|e| e.to_string())?;
+    opencode.send(method, path, body).await
 }
 
-async fn start(data_dir: &Path, agent_dir: &Path) -> Result<Server, String> {
-    let binary = crate::install::ensure(data_dir, |_| {}).await?;
-    let home = data_dir.join("opencode/accounts-home");
-    std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
-    let password = uuid::Uuid::new_v4().simple().to_string();
-    // A file, since a pipe that nobody reads would fill up and stop the server.
-    let errors = data_dir.join("opencode/accounts-errors.log");
-    let errors_file = std::fs::File::create(&errors).map_err(|e| e.to_string())?;
-    let mut child = crate::opencode::command(&binary, data_dir, agent_dir, &home, &home)
-        .args(["serve", "--stdio"])
-        .env("OPENCODE_PASSWORD", &password)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(errors_file)
-        .spawn()
-        .map_err(|e| format!("Couldn't start opencode ({e})"))?;
-
-    // It prints its address on one line once it's ready.
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    let mut line = String::new();
-    let read = tokio::time::timeout(START_TIMEOUT, stdout.read_line(&mut line)).await;
-    if read.is_err() {
-        return Err("opencode took too long to start".into());
-    }
-    let url = serde_json::from_str::<Value>(&line).ok().and_then(|v| v["url"].as_str().map(String::from));
-    let url = url.ok_or_else(|| {
-        // The reason comes first, and where in opencode it happened after it.
-        let errors = std::fs::read_to_string(&errors).unwrap_or_default();
-        let reason = errors.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("it gave no reason");
-        format!("opencode didn't start ({reason})")
-    })?;
-    let address = Address { url, password };
-
-    let _ = tokio::time::timeout(PLUGINS_TIMEOUT, async {
-        loop {
-            let plugins = send(&address, Method::GET, "/api/plugin", None).await;
-            if plugins.is_ok_and(|p| p.as_array().is_some_and(|p| !p.is_empty())) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await;
-    Ok(Server { child, _stdout: stdout, address })
-}
-
-async fn send(address: &Address, method: Method, path: &str, body: Option<Value>) -> Result<Value, String> {
-    let failed = |e: reqwest::Error| format!("opencode didn't answer ({})", e.without_url());
-    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(60)).build().map_err(failed)?;
-    let mut request = client.request(method, format!("{}{path}", address.url)).basic_auth("opencode", Some(&address.password));
-    if let Some(body) = body {
-        request = request.json(&body);
-    }
-    let response = request.send().await.map_err(failed)?;
-    let status = response.status();
-    let text = response.text().await.map_err(failed)?;
-    let mut answer: Value = serde_json::from_str(&text).unwrap_or_default();
-    if !status.is_success() {
-        let message = answer["message"].as_str().or(answer["data"]["message"].as_str());
-        return Err(message.map(String::from).unwrap_or_else(|| format!("opencode answered with an error ({status})")));
-    }
-    Ok(answer["data"].take())
+/// The models that can be used now, with the signed-in accounts or without one.
+pub async fn models(opencode: &Address) -> Result<Vec<Model>, String> {
+    let models = opencode.send(Method::GET, "/api/model", None).await?;
+    let providers = opencode.send(Method::GET, "/api/provider", None).await?;
+    Ok(usable(&models, &providers))
 }
 
 fn allowed(method: &str, path: &str) -> bool {
@@ -196,7 +84,11 @@ fn usable(models: &Value, providers: &Value) -> Vec<Model> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::opencode::Opencode;
+    use crate::tools::Tools;
     use serde_json::json;
+    use std::path::Path;
+    use std::time::Duration;
 
     #[test]
     fn only_the_requests_settings_makes_are_allowed() {
@@ -241,21 +133,6 @@ mod tests {
         );
     }
 
-    /// A stand-in for opencode that fails the way it does when it can't create its config folder.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_failed_start_says_why() {
-        use std::os::unix::fs::PermissionsExt;
-        let data = std::env::temp_dir().join(format!("recipebox-start-{}", uuid::Uuid::new_v4()));
-        let program = data.join("opencode/versions").join(crate::install::VERSION).join("opencode");
-        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-        std::fs::write(&program, "#!/bin/sh\nprintf '\\nError: permission denied\\n  at mkdir\\n' >&2\nexit 1\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let answer = Accounts::default().models(&data, &data).await;
-        std::fs::remove_dir_all(&data).unwrap();
-        assert_eq!(answer, Err("opencode didn't start (Error: permission denied)".into()));
-    }
-
     /// Checks the requests against the real opencode, which `install.rs` downloads unless
     /// RB_DATA_DIR has it already. No model is asked anything:
     /// `cargo test -- --ignored --nocapture real_opencode`.
@@ -265,20 +142,21 @@ mod tests {
         let temp = std::env::temp_dir().join(format!("recipebox-accounts-{}", uuid::Uuid::new_v4()));
         let data = std::env::var_os("RB_DATA_DIR").map_or(temp, std::path::PathBuf::from);
         let agents = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.opencode");
-        let accounts = Accounts::default();
+        let (opencode, tools) = (Opencode::default(), Tools::default());
+        let server = opencode.address(&data, &agents, &tools).await.unwrap();
         let ask = |method: &'static str, path: String, body: Option<Value>| {
-            let (accounts, data, agents) = (&accounts, &data, &agents);
-            async move { accounts.request(data, agents, method, &path, body).await }
+            let server = &server;
+            async move { request(server, method, &path, body).await }
         };
         let services = ask("GET", "/api/integration".into(), None).await.unwrap();
         println!("{} services", services.as_array().unwrap().len());
-        let before = accounts.models(&data, &agents).await.unwrap();
+        let before = models(&server).await.unwrap();
         println!("Without an account: {:#?}", before.iter().map(|m| &m.id).collect::<Vec<_>>());
 
         ask("POST", "/api/integration/mistral/connect/key".into(), Some(json!({ "key": "made-up" }))).await.unwrap();
         let started = std::time::Instant::now();
         let listed = loop {
-            let models = accounts.models(&data, &agents).await.unwrap();
+            let models = models(&server).await.unwrap();
             if let Some(model) = models.into_iter().find(|m| m.integration.as_deref() == Some("mistral")) {
                 break model;
             }
@@ -287,8 +165,14 @@ mod tests {
         };
         println!("{listed:?} was listed after {:?}", started.elapsed());
 
-        // The sign-in is kept for the next server, which is how a job finds it.
-        accounts.close().await;
+        // The sign-in is kept for the next server.
+        drop(opencode);
+        let opencode = Opencode::default();
+        let server = opencode.address(&data, &agents, &tools).await.unwrap();
+        let ask = |method: &'static str, path: String, body: Option<Value>| {
+            let server = &server;
+            async move { request(server, method, &path, body).await }
+        };
         let services = ask("GET", "/api/integration".into(), None).await.unwrap();
         let mistral = services.as_array().unwrap().iter().find(|s| s["id"] == "mistral").unwrap();
         println!("Kept: {}", mistral["connections"]);

@@ -121,7 +121,8 @@ src-tauri/src/
   fetch.rs            page and image downloads
   install.rs          downloads the app's own opencode
   accounts.rs         asks opencode for services, sign-ins, and models
-  opencode.rs         runs AI jobs through opencode
+  opencode.rs         runs the app's opencode server
+  jobs.rs             runs AI jobs on it
   backup.rs           whole-library backups, daily snapshots
   recipe_file.rs      recipe files: export and import of chosen recipes
 extension/            Chrome extension (Manifest V3, no build step)

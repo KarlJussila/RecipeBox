@@ -3,6 +3,7 @@ mod backup;
 mod db;
 mod fetch;
 mod install;
+mod jobs;
 mod opencode;
 mod recipe_file;
 mod server;
@@ -25,8 +26,8 @@ use server::{ImportBridge, ImportRequest};
 pub struct AppState {
     pub db: Mutex<Db>,
     pub imports: ImportBridge,
-    pub jobs: tools::Jobs,
-    accounts: accounts::Accounts,
+    pub tools: tools::Tools,
+    opencode: opencode::Opencode,
     cancel_install: tokio::sync::Notify,
     data_dir: PathBuf,
     images_dir: PathBuf,
@@ -210,21 +211,26 @@ fn cancel_opencode_install(state: State<AppState>) {
     state.cancel_install.notify_waiters();
 }
 
+/// The opencode server for the AI settings, which keep it running until `close_accounts`.
+async fn accounts_server(app: &tauri::AppHandle, state: &AppState) -> Result<opencode::Address> {
+    state.opencode.keep_for_settings(true);
+    state.opencode.address(&state.data_dir, &agent_dir(app)?, &state.tools).await
+}
+
 /// Asks opencode about its AI services and signs in and out of them (see accounts.rs).
 #[tauri::command]
 async fn opencode_api(app: tauri::AppHandle, state: State<'_, AppState>, method: String, path: String, body: Option<Value>) -> Result<Value> {
-    state.accounts.request(&state.data_dir, &agent_dir(&app)?, &method, &path, body).await
+    accounts::request(&accounts_server(&app, &state).await?, &method, &path, body).await
 }
 
 #[tauri::command]
 async fn opencode_models(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Vec<accounts::Model>> {
-    state.accounts.models(&state.data_dir, &agent_dir(&app)?).await
+    accounts::models(&accounts_server(&app, &state).await?).await
 }
 
 #[tauri::command]
-async fn close_accounts(state: State<'_, AppState>) -> Result<()> {
-    state.accounts.close().await;
-    Ok(())
+fn close_accounts(state: State<AppState>) {
+    state.opencode.keep_for_settings(false);
 }
 
 /// The model's agents, tools, and messages: the repo's `.opencode` in development,
@@ -249,19 +255,15 @@ fn bundled(app: &tauri::AppHandle, name: &str) -> Result<PathBuf> {
     app.path().resolve(name, tauri::path::BaseDirectory::Resource).map_err(|e| e.to_string())
 }
 
-/// Runs one AI job: opencode with one of the agents in `.opencode`.
+/// Runs one AI job, with one of the agents in `.opencode`.
 #[tauri::command]
-async fn opencode_run(app: tauri::AppHandle, state: State<'_, AppState>, job: opencode::Job) -> Result<opencode::Ended> {
-    let agent_dir = agent_dir(&app)?;
-    let end = state.jobs.start(&job.id);
-    let reply = opencode::run(&state.data_dir, &agent_dir, &job, end).await;
-    state.jobs.finish(&job.id);
-    reply
+async fn opencode_run(app: tauri::AppHandle, state: State<'_, AppState>, job: jobs::Job) -> Result<jobs::Ended> {
+    jobs::run(&state.opencode, &state.tools, &state.data_dir, &agent_dir(&app)?, &job).await
 }
 
 #[tauri::command]
 fn resolve_tool_call(state: State<'_, AppState>, call: String, result: tools::ToolResult) {
-    state.jobs.resolve(&call, result);
+    state.tools.resolve(&call, result);
 }
 
 /// App settings live in a small JSON file next to the database. They aren't in backups,
@@ -440,8 +442,8 @@ pub fn run() {
             app.manage(AppState {
                 db: Mutex::new(db),
                 imports: ImportBridge::default(),
-                jobs: Default::default(),
-                accounts: Default::default(),
+                tools: Default::default(),
+                opencode: Default::default(),
                 cancel_install: Default::default(),
                 data_dir,
                 images_dir,

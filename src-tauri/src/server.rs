@@ -108,14 +108,14 @@ fn handle(app: AppHandle, mut request: Request) {
         }),
         (Method::Post, "/import") => read_json::<ImportRequest>(&mut request).map(|body| import(&app, body)),
         (Method::Post, "/tool") => {
-            let token = request
+            let key = request
                 .headers()
                 .iter()
                 .find(|h| h.field.equiv("Authorization"))
                 .and_then(|h| h.value.as_str().strip_prefix("Bearer "))
                 .map(str::to_string);
             read_json::<crate::tools::CallRequest>(&mut request)
-                .and_then(|body| crate::tools::call(&app, token.as_deref(), body))
+                .and_then(|body| crate::tools::call(&app, key.as_deref(), body))
                 .map(|text| json!({ "text": text }))
         }
         (Method::Post, "/recipe-tags") => read_json::<TagsBody>(&mut request).and_then(|body| {

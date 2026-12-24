@@ -1,61 +1,146 @@
-//! Runs AI jobs through the app's own copy of opencode (see install.rs), with the model and
-//! the accounts chosen in Settings (see accounts.rs).
+//! The app's own copy of opencode (see install.rs), which knows how to talk to AI services. One
+//! private opencode server does everything: the accounts and models in Settings (see
+//! accounts.rs), and the AI jobs, many at once (see jobs.rs). It starts when it's first needed
+//! and stops after a while without use, since it takes a few hundred MB of memory.
 //!
 //! opencode's config folder is the app's `.opencode`: the agents for reading pages
 //! and tagging, and the plugin with their tools, which posts each call back to the
 //! app (see tools.rs). Everything opencode saves, sign-ins included, is in the app's data
 //! folder, so nothing is shared with an opencode the user has installed. opencode also looks
 //! for skills and config in `~/.agents` and `~/.opencode`, and in every folder above the
-//! job's, so each job gets an empty home of its own and no project config. A provider
+//! job's, so it gets an empty home of its own and no project config. A provider
 //! that opencode doesn't know can be added for the app in `opencode-config/opencode.json`
 //! in its data folder.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use reqwest::Method;
 use serde_json::Value;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::Command;
-use tokio::sync::Notify;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, ChildStdout, Command};
+use tokio::sync::Mutex;
 
-// Small local models can take several minutes over a page.
-const TIMEOUT: Duration = Duration::from_secs(600);
+use crate::tools::Tools;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Job {
-    /// Also the bearer token for the job's tools.
-    pub id: String,
-    /// The provider, a slash, and the model.
-    pub model: String,
-    /// One of the agents in `.opencode/agent`.
-    pub agent: String,
-    pub message: String,
-    /// Files for the agent to read, by name, such as the page it reads a recipe from.
-    #[serde(default)]
-    pub files: HashMap<String, String>,
-    /// An earlier job's session, to send this message to instead of starting a new one.
-    #[serde(default)]
-    pub session: Option<String>,
+const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// A new server lists nothing until its plugins have loaded. opencode's own commands wait this long too.
+const PLUGINS_TIMEOUT: Duration = Duration::from_secs(5);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long the server is kept after its last use, for the next recipe.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Default)]
+pub struct Opencode(Arc<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    server: Mutex<Option<Server>>,
+    users: StdMutex<Users>,
 }
 
-/// How a job ended: the model's closing words, and its session, to send it more.
-#[derive(Serialize)]
-pub struct Ended {
-    pub text: String,
-    pub session: Option<String>,
+/// What still needs the server.
+#[derive(Default)]
+struct Users {
+    jobs: usize,
+    /// The AI settings are open. A sign-in can be waiting on the browser, without any requests.
+    settings: bool,
+    changes: u64,
 }
 
-/// One opencode session at a time: tagging and page reading queue up behind each other.
-static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+struct Server {
+    // Stops when dropped, and when the app quits, since the server ends once its stdin closes.
+    child: Child,
+    /// Held open so the server can still write to it.
+    _stdout: BufReader<ChildStdout>,
+    address: Address,
+}
+
+#[derive(Clone)]
+pub struct Address {
+    url: String,
+    password: String,
+}
+
+/// Keeps the server running until it's dropped.
+pub struct InUse(Opencode);
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        self.0.change(|users| users.jobs -= 1);
+    }
+}
+
+impl Opencode {
+    pub fn keep_for_job(&self) -> InUse {
+        self.change(|users| users.jobs += 1);
+        InUse(self.clone())
+    }
+
+    pub fn keep_for_settings(&self, open: bool) {
+        self.change(|users| users.settings = open);
+    }
+
+    /// Notes what needs the server, and stops it later if that turns out to have been the last use.
+    fn change(&self, change: impl FnOnce(&mut Users)) {
+        let unused = {
+            let mut users = self.0.users.lock().unwrap();
+            change(&mut users);
+            users.changes += 1;
+            (users.jobs == 0 && !users.settings).then_some(users.changes)
+        };
+        let Some(changes) = unused else { return };
+        let opencode = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(IDLE_TIMEOUT).await;
+            let mut server = opencode.0.server.lock().await;
+            if opencode.0.users.lock().unwrap().changes == changes {
+                server.take();
+            }
+        });
+    }
+
+    /// The running server's address, starting it if needed.
+    pub async fn address(&self, data_dir: &Path, agent_dir: &Path, tools: &Tools) -> Result<Address, String> {
+        let mut server = self.0.server.lock().await;
+        if let Some(running) = server.as_mut()
+            && matches!(running.child.try_wait(), Ok(None))
+        {
+            return Ok(running.address.clone());
+        }
+        let started = start(data_dir, agent_dir, tools).await?;
+        let address = started.address.clone();
+        *server = Some(started);
+        Ok(address)
+    }
+}
+
+impl Address {
+    /// Sends a request to opencode's API and returns the answer's `data`.
+    pub async fn send(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value, String> {
+        let failed = |e: reqwest::Error| format!("opencode didn't answer ({})", e.without_url());
+        let client = reqwest::Client::builder().no_proxy().timeout(REQUEST_TIMEOUT).build().map_err(failed)?;
+        let mut request = client.request(method, format!("{}{path}", self.url)).basic_auth("opencode", Some(&self.password));
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.map_err(failed)?;
+        let status = response.status();
+        let text = response.text().await.map_err(failed)?;
+        let mut answer: Value = serde_json::from_str(&text).unwrap_or_default();
+        if !status.is_success() {
+            let message = answer["message"].as_str().or(answer["data"]["message"].as_str());
+            return Err(message.map(String::from).unwrap_or_else(|| format!("opencode answered with an error ({status})")));
+        }
+        Ok(answer["data"].take())
+    }
+}
 
 /// opencode, set up to use only the app's own folders. `home` stands in for the user's home
-/// folder, and `cwd` is the folder it runs in.
-pub fn command(binary: &Path, data_dir: &Path, agent_dir: &Path, home: &Path, cwd: &Path) -> Command {
+/// folder, and it runs there.
+fn command(binary: &Path, data_dir: &Path, agent_dir: &Path, home: &Path) -> Command {
     let mut command = Command::new(binary);
     // Any inherited from the user's shell would bring their setup back in.
     for (name, _) in std::env::vars_os() {
@@ -82,111 +167,77 @@ pub fn command(binary: &Path, data_dir: &Path, agent_dir: &Path, home: &Path, cw
         .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
         // opencode takes its project folder from PWD when set, which is inherited
         // from whatever launched the app.
-        .current_dir(cwd)
-        .env("PWD", cwd)
+        .current_dir(home)
+        .env("PWD", home)
         .kill_on_drop(true);
     command
 }
 
-/// The folder a job runs in, with its files.
-fn sandbox(data_dir: &Path) -> PathBuf {
-    data_dir.join("opencode-sandbox")
-}
-
-/// Writes files into the sandbox, where the model reads them. Each name must be a plain file name.
-fn write_files(sandbox: &Path, files: &HashMap<String, String>) -> Result<(), String> {
-    for (name, text) in files {
-        let path = sandbox.join(name);
-        if path.parent() != Some(sandbox) {
-            return Err(format!("A job's file must be a plain name, not {name}"));
-        }
-        std::fs::write(path, text).map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-/// Runs a job to the end and returns the model's closing words and its session. Results
-/// arrive through the job's tools, not this text. A tool answer can end the job early
-/// through `end`; opencode is then stopped, and the words and session are empty.
-/// `agent_dir` is the app's `.opencode`.
-pub async fn run(data_dir: &Path, agent_dir: &Path, job: &Job, end: Arc<Notify>) -> Result<Ended, String> {
+async fn start(data_dir: &Path, agent_dir: &Path, tools: &Tools) -> Result<Server, String> {
     let binary = crate::install::ensure(data_dir, |_| {}).await?;
-    let sandbox = sandbox(data_dir);
-    let _turn = ONE_AT_A_TIME.lock().await;
-    // The sandbox holds only this job's files.
-    let _ = std::fs::remove_dir_all(&sandbox);
-    std::fs::create_dir_all(&sandbox).map_err(|e| e.to_string())?;
-    write_files(&sandbox, &job.files)?;
     let home = data_dir.join("opencode-home");
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
-
-    let mut command = command(&binary, data_dir, agent_dir, &home, &sandbox);
-    // --standalone runs a private server instead of the shared background
-    // service, so the job reads this config and killing this process on
-    // timeout also ends the session.
-    command.args(["run", "--standalone", "--agent", &job.agent, "--format", "json", "-m", &job.model]);
-    if let Some(session) = &job.session {
-        command.args(["--session", session]);
-    }
-    let mut child = command
-        .env("RECIPEBOX_TOOL_URL", format!("http://127.0.0.1:{}/tool", crate::server::PORT))
-        .env("RECIPEBOX_JOB", &job.id)
-        // The message goes in on stdin: a page's text can pass the limit on the
-        // size of a single command-line argument.
+    let password = uuid::Uuid::new_v4().simple().to_string();
+    // A file, since a pipe that nobody reads would fill up and stop the server.
+    let errors = data_dir.join("opencode/server-errors.log");
+    let errors_file = std::fs::File::create(&errors).map_err(|e| e.to_string())?;
+    let mut child = command(&binary, data_dir, agent_dir, &home)
+        .args(["serve", "--stdio"])
+        .env("OPENCODE_PASSWORD", &password)
+        .env("RECIPEBOX_TOOL_URL", &tools.url)
+        .env("RECIPEBOX_TOOL_KEY", &tools.key)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(errors_file)
         .spawn()
         .map_err(|e| format!("Couldn't start opencode ({e})"))?;
 
-    let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let collect = async {
-        let (mut out, mut err) = (String::new(), String::new());
-        let send = async move {
-            let _ = stdin.write_all(job.message.as_bytes()).await;
-            // Dropping stdin closes it, which ends the message.
-        };
-        let _ = tokio::join!(send, stdout.read_to_string(&mut out), stderr.read_to_string(&mut err));
-        let status = child.wait().await;
-        (out, err, status)
-    };
-    let (out, err, status) = tokio::select! {
-        finished = tokio::time::timeout(TIMEOUT, collect) => finished.map_err(|_| "opencode took too long to answer".to_string())?,
-        // Returning drops the child, which kills it (kill_on_drop).
-        _ = end.notified() => return Ok(Ended { text: String::new(), session: None }),
-    };
-
-    // opencode retries a failed model call itself, so an error event only matters
-    // when the run as a whole fails.
-    let mut text = String::new();
-    let mut session = None;
-    let mut last_error = None;
-    for line in out.lines() {
-        let Ok(event) = serde_json::from_str::<Value>(line) else { continue };
-        if session.is_none() {
-            session = event["sessionID"].as_str().map(String::from);
-        }
-        match event["type"].as_str() {
-            Some("text") => text.push_str(event["part"]["text"].as_str().unwrap_or("")),
-            Some("error") => {
-                let message = event["error"]["data"]["message"].as_str().or(event["error"]["message"].as_str());
-                last_error = Some(message.unwrap_or("unknown error").to_string());
-            }
-            _ => {}
-        }
+    // It prints its address on one line once it's ready.
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    let read = tokio::time::timeout(START_TIMEOUT, stdout.read_line(&mut line)).await;
+    if read.is_err() {
+        return Err("opencode took too long to start".into());
     }
-    match status {
-        Ok(s) if s.success() => Ok(Ended { text, session }),
-        status => Err(match last_error {
-            Some(message) => format!("opencode: {message}"),
-            None => {
-                let detail = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no details");
-                let code = status.map(|s| s.to_string()).unwrap_or_default();
-                format!("opencode failed ({code}): {detail}")
+    let url = serde_json::from_str::<Value>(&line).ok().and_then(|v| v["url"].as_str().map(String::from));
+    let url = url.ok_or_else(|| {
+        // The reason comes first, and where in opencode it happened after it.
+        let errors = std::fs::read_to_string(&errors).unwrap_or_default();
+        let reason = errors.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("it gave no reason");
+        format!("opencode didn't start ({reason})")
+    })?;
+    let address = Address { url, password };
+
+    let _ = tokio::time::timeout(PLUGINS_TIMEOUT, async {
+        loop {
+            let plugins = address.send(Method::GET, "/api/plugin", None).await;
+            if plugins.is_ok_and(|p| p.as_array().is_some_and(|p| !p.is_empty())) {
+                break;
             }
-        }),
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    Ok(Server { child, _stdout: stdout, address })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stand-in for opencode that fails the way it does when it can't create its config folder.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_start_says_why() {
+        use std::os::unix::fs::PermissionsExt;
+        let data = std::env::temp_dir().join(format!("recipebox-start-{}", uuid::Uuid::new_v4()));
+        let program = data.join("opencode/versions").join(crate::install::VERSION).join("opencode");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, "#!/bin/sh\nprintf '\\nError: permission denied\\n  at mkdir\\n' >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let answer = Opencode::default().address(&data, &data, &Tools::default()).await.map(|_| ());
+        std::fs::remove_dir_all(&data).unwrap();
+        assert_eq!(answer, Err("opencode didn't start (Error: permission denied)".into()));
     }
 }

@@ -54,11 +54,11 @@ const tools: RecipeTool[] = [
     properties: { tags: { type: "array", items: { type: "string" } } }, required: ["tags"] },
 ]
 
-async function call(name: string, input: unknown) {
+async function call(name: string, input: unknown, session: string) {
   const response = await fetch(process.env.RECIPEBOX_TOOL_URL!, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.RECIPEBOX_JOB}` },
-    body: JSON.stringify({ name, arguments: input }),
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.RECIPEBOX_TOOL_KEY}` },
+    body: JSON.stringify({ session, name, arguments: input }),
   })
   if (!response.ok) throw new Error(`Recipe Box couldn't run ${name} (${response.status})`)
   const { text } = (await response.json()) as { text: string }
@@ -75,7 +75,7 @@ const RecipeBoxPlugin: Plugin.Plugin = {
           description: tool.description,
           input: { type: "object", properties: tool.properties, required: tool.required, additionalProperties: false },
           options: { codemode: false },
-          execute: (input) => call(tool.name, input),
+          execute: (input, { sessionID }) => call(tool.name, input, sessionID),
         })
       }
     })

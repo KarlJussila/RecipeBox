@@ -1,7 +1,7 @@
 // The AI: picks tags, and runs the jobs that read recipes from pages without structured
 // data (see reader.ts). It's off until someone turns it on in Settings.
 //
-// Every job runs through opencode (see src-tauri/src/opencode.rs), with the model and
+// Every job runs through opencode (see src-tauri/src/jobs.rs), with the model and
 // account chosen in Settings.
 // What the model reads is in .opencode: the agents' instructions, the tools in its
 // plugin, and the questions and replies in messages. The model hands back its

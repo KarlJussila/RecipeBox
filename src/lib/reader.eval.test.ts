@@ -12,8 +12,8 @@
 // RB_QUEUE    a folder shared by runs on several machines: each run takes the next page
 //             no run has taken yet, so faster machines read more of them
 //
-// opencode runs the way the app runs it (src-tauri/src/opencode.rs): the same
-// command and .opencode folder. Only the Tauri side is stood in for here.
+// opencode runs the way the app runs it (see opencode.eval.ts), with the same .opencode
+// folder. Only the Tauri side is stood in for here.
 
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, type Dirent } from "node:fs";

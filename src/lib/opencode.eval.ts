@@ -1,7 +1,8 @@
 /// <reference types="node" />
-// Runs a job through opencode the way the app does (src-tauri/src/opencode.rs), for the evals:
-// the same command and the same .opencode folder, with a small server standing in for the
-// app's /tool endpoint.
+// Runs a job through opencode the way the app does (src-tauri/src/jobs.rs), for the evals:
+// the same settings (opencode.rs) and the same .opencode folder, with a small server standing
+// in for the app's /tool endpoint. Each job gets an opencode of its own rather than a session
+// on a shared one, since each has its own output to save.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
@@ -44,7 +45,7 @@ export async function runOpencode(job: AiJob, service: string, answer: (call: Ca
         const reply = await answer(JSON.parse(body));
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ text: reply.text }));
-        // As opencode.rs does once an answer ends the job.
+        // As jobs.rs does once an answer ends the job.
         if (reply.endJob) {
           ended = true;
           child?.kill("SIGKILL");
@@ -57,7 +58,7 @@ export async function runOpencode(job: AiJob, service: string, answer: (call: Ca
   });
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   const port = (server.address() as { port: number }).port;
-  // As in opencode.rs, the sandbox holds only this job's files.
+  // As in jobs.rs, the sandbox holds only this job's files.
   rmSync(sandbox, { recursive: true, force: true });
   mkdirSync(sandbox, { recursive: true });
   for (const [name, text] of Object.entries(job.files ?? {})) writeFileSync(join(sandbox, name), text);
@@ -79,7 +80,6 @@ export async function runOpencode(job: AiJob, service: string, answer: (call: Ca
           OPENCODE_TEST_HOME: home,
           OPENCODE_DISABLE_PROJECT_CONFIG: "1",
           RECIPEBOX_TOOL_URL: `http://127.0.0.1:${port}/tool`,
-          RECIPEBOX_JOB: job.id,
           PWD: sandbox,
         },
       });
