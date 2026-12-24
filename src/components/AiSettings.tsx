@@ -14,7 +14,7 @@ import {
 } from "../lib/accounts";
 import { api, type AiModel, type AiSettings, type Untagged } from "../lib/api";
 import { activeModel, testModel } from "../lib/llm";
-import { Button, cx, Dialog, Field, Input, Spinner, Switch } from "./ui";
+import { Button, Checkbox, cx, Dialog, Field, Input, Spinner, Switch } from "./ui";
 
 /** Now, written the way recipes' saved times are, so the two can be compared. */
 const now = () => `${new Date().toISOString().slice(0, 19)}Z`;
@@ -375,21 +375,22 @@ function Tagging({ ai, onSave }: { ai: AiSettings; onSave: SaveAi }) {
 
   return (
     <section className="space-y-4 border-t border-line pt-5">
-      <label className="flex cursor-pointer items-start gap-3">
-        <input
-          type="checkbox"
-          checked={ai.autoTag}
+      <div className="flex items-start justify-between gap-6">
+        <div>
+          <h3 id="auto-tag" className="text-[15px] font-semibold text-ink">
+            Tag new recipes automatically
+          </h3>
+          <p className="mt-1 text-sm leading-snug text-ink-soft">Each recipe is one request to the AI service.</p>
+        </div>
+        <Switch
+          labelledBy="auto-tag"
+          on={ai.autoTag}
           // Recipes saved while it was off become older ones, which wait to be asked for.
-          onChange={(e) => void onSave({ autoTag: e.target.checked, tagFrom: now() })}
-          className="mt-1 size-4 shrink-0 accent-leaf"
+          onChange={(on) => void onSave({ autoTag: on, tagFrom: now() })}
         />
-        <span className="flex flex-col gap-1">
-          <span className="text-[15px] font-semibold text-ink">Tag new recipes automatically</span>
-          <span className="text-sm leading-snug text-ink-soft">Each recipe is one request to the AI service.</span>
-        </span>
-      </label>
+      </div>
       {ready && taggingAll && waiting.newer > 0 && (
-        <div className="flex items-center gap-3 pl-7">
+        <div className="flex items-center gap-3">
           <Spinner />
           <p className="flex-1 text-[15px] text-ink-soft tabular-nums">{recipes(waiting.newer)} left to tag</p>
           <Button size="sm" onClick={() => onSave({ tagFrom: now() })}>
@@ -398,11 +399,9 @@ function Tagging({ ai, onSave }: { ai: AiSettings; onSave: SaveAi }) {
         </div>
       )}
       {ready && !taggingAll && waiting.older > 0 && (
-        <div className="pl-7">
-          <Button size="sm" onClick={() => onSave({ tagFrom: "" })}>
-            Tag {recipes(waiting.older, "older ")}
-          </Button>
-        </div>
+        <Button size="sm" onClick={() => onSave({ tagFrom: "" })}>
+          Tag {recipes(waiting.older, "older ")}
+        </Button>
       )}
     </section>
   );
@@ -602,7 +601,7 @@ function FormInput({ field, value, onChange }: { field: FormField; value: Answer
           </Button>
         )}
         <label className="flex items-start gap-3 text-[15px] text-ink">
-          <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} className="mt-1 size-4 shrink-0 accent-leaf" />
+          <Checkbox checked={value === true} onChange={onChange} className="mt-[2px]" />
           <span>
             {label}
             {field.description && <span className="block text-sm text-ink-soft">{field.description}</span>}
@@ -618,11 +617,9 @@ function FormInput({ field, value, onChange }: { field: FormField; value: Answer
         <legend className="mb-1.5 text-sm font-semibold text-ink-soft">{label}</legend>
         {field.options.map((o) => (
           <label key={o.value} className="flex items-center gap-3 text-[15px] text-ink">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={chosen.includes(o.value)}
-              onChange={(e) => onChange(e.target.checked ? [...chosen, o.value] : chosen.filter((v) => v !== o.value))}
-              className="size-4 shrink-0 accent-leaf"
+              onChange={(on) => onChange(on ? [...chosen, o.value] : chosen.filter((v) => v !== o.value))}
             />
             {o.label}
           </label>

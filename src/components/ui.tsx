@@ -1,4 +1,4 @@
-import { Flame, Globe, PartyPopper, Salad, Tag as TagIcon, UtensilsCrossed, Wheat, X } from "lucide-react";
+import { Check, Flame, Globe, PartyPopper, Salad, Tag as TagIcon, UtensilsCrossed, Wheat, X } from "lucide-react";
 import {
   createContext,
   forwardRef,
@@ -137,6 +137,24 @@ export function Switch({ on, disabled, onChange, labelledBy }: { on: boolean; di
         )}
       />
     </button>
+  );
+}
+
+/** Goes inside a label. Drawn here because WebKit's own cuts off the mark at this size. */
+export function Checkbox({ checked, onChange, className }: { checked: boolean; onChange: (checked: boolean) => void; className?: string }) {
+  return (
+    <span className={cx("relative size-[18px] shrink-0", className)}>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
+      <span
+        aria-hidden
+        className={cx(
+          "flex size-full items-center justify-center rounded ring-[1.5px] ring-inset transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-leaf",
+          checked ? "bg-leaf ring-leaf" : "ring-ink-faint/60",
+        )}
+      >
+        {checked && <Check className="size-3.5 text-card" strokeWidth={3} />}
+      </span>
+    </span>
   );
 }
 
