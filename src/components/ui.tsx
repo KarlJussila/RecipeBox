@@ -447,10 +447,10 @@ export function Spinner({ className }: { className?: string }) {
 export function Sprig({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
-      <path d="M16 29c0-7 .5-13 3-19" />
-      <path d="M16.6 20c-4.5.4-7.6-2-8.6-6.5 4.3-.6 7.6 1.7 8.6 6.5Z" fill="currentColor" fillOpacity="0.18" />
-      <path d="M17.6 14.5c3.6-1.4 6.6-.6 8.6 2.4-3.4 1.6-6.5.8-8.6-2.4Z" fill="currentColor" fillOpacity="0.18" />
-      <path d="M18.6 9.5c-1.8-3-1.3-5.7 1.2-7.5 1.6 2.8 1.2 5.5-1.2 7.5Z" fill="currentColor" fillOpacity="0.18" />
+      <path d="M14.73 28.83 C14.81 24.04 15.26 18.96 17.35 13.66" />
+      <path d="M15.14 22.49 C12.41 23.39 8.06 21.63 7.24 16.70 C11.47 16.11 15.22 19.27 15.14 22.49 Z" fill="currentColor" fillOpacity="0.18" />
+      <path d="M15.92 18.22 C16.60 15.63 20.46 13.90 24.71 15.80 C23.01 19.41 18.39 19.93 15.92 18.22 Z" fill="currentColor" fillOpacity="0.18" />
+      <path d="M17.35 13.66 C15.85 11.20 17.21 6.59 21.77 4.26 C23.33 8.32 20.48 12.74 17.35 13.66 Z" fill="currentColor" fillOpacity="0.18" />
     </svg>
   );
 }
