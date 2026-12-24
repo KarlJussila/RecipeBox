@@ -26,7 +26,8 @@ vi.mock("./api", () => ({
 }));
 
 import { headingText } from "./page-lines";
-import { readPage } from "./reader";
+import { reader as say } from "./messages";
+import { readPage, servingsGiven } from "./reader";
 import { layOut, splitIngredients } from "./layout";
 
 const MODEL = "test/model";
@@ -108,7 +109,7 @@ test("sorts a recipe into its categories, and ends the job when the model's turn
 test("shows each put's lines by number and first few words", async () => {
   model(pie());
   await readPage(MODEL, PAGE, null, null);
-  expect(bridge.replies[0].text).toBe("Saved. Name: Grandma's Cream Pie. Serves: Serves 8. Prep: -. Cook: -. Total: -.");
+  expect(bridge.replies[0].text).toBe("Saved. Name: Grandma's Cream Pie. Serves: 8. Prep: -. Cook: -. Total: -.");
   expect(bridge.replies[1].text).toBe(
     "ingredients now has lines 3–5, 8–10:\nline 3: ### Pie Crust (a heading)\nline 4: - 4 cups flour\nline 5: - 2 tsp salt\n" +
       "line 8: ### Filling (a heading)\nline 9: - 2 cups sugar\nline 10: - 3 cups milk",
@@ -205,6 +206,62 @@ test("leaves out servings the page doesn't give and saves the rest, unless the m
     "Saved. Name: Cake. Serves: 4. Prep: -. Cook: 60 minutes. Total: -.",
   ]);
   expect(reading?.recipe.servings).toBe("4");
+});
+
+test("saves servings as a number, and never a yield or a size, even sent twice", async () => {
+  const page = "Pie\nMakes 1 (9-inch) pie, six large servings\n- 1 cup flour\n1. Mix.";
+  model([
+    ["set_recipe_details", { name: "Pie", servings: "1 (9-inch) pie" }],
+    ["set_recipe_details", { servings: "1 (9-inch) pie" }],
+    ["set_recipe_details", { servings: "six large servings" }],
+    ["set_recipe_details", { servings: "1 pie", cookMinutes: 60 }],
+    ["set_category", { category: "ingredients", lines: "3" }],
+  ]);
+  const reading = await readPage(MODEL, page, null, null);
+  const refused = (servings: string) => expect.stringContaining(say("servings: not a number", { servings }));
+  expect(bridge.replies.slice(0, 4).map((r) => r.text)).toEqual([
+    refused("1 (9-inch) pie"),
+    refused("1 (9-inch) pie"),
+    expect.stringContaining("Serves: 6."),
+    refused("1 pie"),
+  ]);
+  expect(reading?.recipe.cookMinutes).toBe(60);
+  expect(reading?.recipe.servings).toBe("6");
+});
+
+// Every kind of servings models have sent.
+test.each([
+  ["10", "10"],
+  ["4-6", "4-6"],
+  ["8 - 10", "8-10"],
+  ["6 to 8", "6-8"],
+  ["8 to 10 people", "8-10"],
+  ["Serves 8", "8"],
+  ["Servings: 4", "4"],
+  ["Yield: 4 servings", "4"],
+  ["6 large servings", "6"],
+  ["six large", "6"],
+  ["a family of 5", "5"],
+  ['["8 - 10"]', "8-10"],
+  ['["six large"]', "6"],
+  [["10"], "10"],
+  [6, "6"],
+  ["None specified", null],
+  ["Not stated", null],
+  ["null", null],
+  ["", null],
+  [null, null],
+  ["1 pie", undefined],
+  ["one 9-inch pie", undefined],
+  ["1 lg loaf or 2 sm loaves", undefined],
+  ["several dozen", undefined],
+  ['two 9" pie crusts', undefined],
+  ['8" (20cm) cake tins', undefined],
+  ["9x5x2 1/2 loaf pans or 1 9x13x2 pan (serves 8-10)", undefined],
+  ["4.02MB ∙ PDF file", undefined],
+  ["Makes 16", undefined],
+])("takes servings of %j as %j", (given, servings) => {
+  expect(servingsGiven(given)).toBe(servings);
 });
 
 test("tells a model putting ingredients about the ones added from sentences, which stay", async () => {

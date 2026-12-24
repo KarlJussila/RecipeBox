@@ -70,6 +70,27 @@ const numbersIn = (text: string) =>
     return n < 0 ? [] : [String(n === 13 ? 12 : n)];
   });
 
+/** Words that can stand around a number of servings without making it anything else. */
+const SERVING_WORDS = /\b(?:serves|servings?|portions?|people|persons?|adults|a family of|family of|about|approximately|around|up to|large|small|generous|for)\b/g;
+/**
+ * The servings a model gave as just a number or a range ("Serves 8" is "8", "six to 8 people"
+ * is "6-8"). It's null when the model says there are none, and undefined for anything else, like
+ * the size of a pie.
+ */
+export function servingsGiven(given: unknown): string | null | undefined {
+  // Some models send a list, or put quotes around the words.
+  const text = String(given ?? "").trim().replace(/^\[?"(.*)"\]?$/, "$1").toLowerCase();
+  if (!text || /^(?:none|null|not|n\/a|unknown|unspecified)\b/.test(text)) return null;
+  const rest = text
+    .replace(/^(?:makes|yields?)\b(?=.*\b(?:servings?|portions?|people)\b)/, "")
+    .replace(/[a-z]+/g, (word) => (NUMBER_WORDS.includes(word) ? numbersIn(word)[0] : word))
+    .replace(SERVING_WORDS, " ")
+    .replace(/^[\s:]+|[\s:.]+$/g, "");
+  const [, from, to] = rest.match(/^([1-9]\d*)(?:\s*(?:-|–|—|to|or)\s*([1-9]\d*))?$/) ?? [];
+  if (!from) return undefined;
+  return to ? `${from}-${to}` : from;
+}
+
 /** Line indexes as a reply shows them, by number in page.md: "11–13, 15". */
 const numbers = (indexes: number[]) => {
   const runs: [number, number][] = [];
@@ -330,17 +351,15 @@ export async function readPage(
   };
 
   /**
-   * Whether the page gives these servings: each of their numbers is on the page, in figures or
-   * words, or the page has the words when there are no numbers. A model that sends the same
-   * servings again means them, and they're kept.
+   * Whether the page has these servings' numbers, in figures or words. A model that sends the
+   * same servings again means them, and they're kept.
    */
   const pageNumbers = new Set(numbersIn([title ?? "", ...lines].join("\n")));
   const onPage = (servings: string) => {
-    const key = `servings:${flat(servings)}`;
+    const key = `servings:${servings}`;
     const known = insisted.has(key);
     insisted.add(key);
-    const wanted = numbersIn(servings);
-    return known || (wanted.length > 0 ? wanted.every((n) => pageNumbers.has(n)) : page.mentions(servings).length > 0);
+    return known || numbersIn(servings).every((n) => pageNumbers.has(n));
   };
 
   const set = (given: Details) => {
@@ -356,14 +375,20 @@ export async function readPage(
       details.name = found.text;
       corrected = found.corrected;
     }
-    // Servings the page doesn't give are left out, and the rest is saved.
-    const servings = given.servings == null ? "" : String(given.servings).trim();
-    const madeUp = servings !== "" && !onPage(servings);
-    for (const key of ["servings", "prepMinutes", "cookMinutes", "totalMinutes"] as const) {
-      if (given[key] !== undefined && !(key === "servings" && madeUp)) (details as Record<string, unknown>)[key] = given[key];
+    // Servings that aren't a number, or that the page doesn't give, are left out, and the rest is saved.
+    let refused = "";
+    if (given.servings !== undefined) {
+      const servings = servingsGiven(given.servings);
+      const words = { servings: String(given.servings).trim() };
+      if (servings === undefined) refused = say("servings: not a number", words);
+      else if (servings !== null && !onPage(servings)) refused = say("servings: not on the page", words);
+      else details.servings = servings;
+    }
+    for (const key of ["prepMinutes", "cookMinutes", "totalMinutes"] as const) {
+      if (given[key] !== undefined) details[key] = given[key];
     }
     let text = say("set", { details: detailsText() });
-    if (madeUp) text += `\n\n${say("servings: not on the page", { servings })}`;
+    if (refused) text += `\n\n${refused}`;
     if (corrected) text += `\n\n${say("name: as the page writes it", { name: details.name! })}`;
     if (given.name !== undefined && onlyLinked(details.name!)) text += `\n\n${say("name: only a link", { name: details.name! })}`;
     return text;

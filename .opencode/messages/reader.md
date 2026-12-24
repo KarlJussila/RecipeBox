@@ -134,6 +134,10 @@ page.md doesn't have "{name}" in it, and it isn't the page title. The closest wo
 
 Servings weren't saved: page.md doesn't say it serves "{servings}". Leave them out unless the page gives them.
 
+## servings: not a number
+
+Servings weren't saved: "{servings}" isn't a number of people. Give a number like 4 or 6-8, or leave it out if the page only says how much it makes.
+
 ## the page title
 
 the page title: {title}
