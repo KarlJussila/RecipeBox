@@ -64,7 +64,7 @@ fn app_info(app: tauri::AppHandle, state: State<AppState>) -> AppInfo {
         version: app.package_info().version.to_string(),
         data_dir: state.data_dir.clone(),
         images_dir: state.images_dir.clone(),
-        extension_dir: app.path().resolve("extension", tauri::path::BaseDirectory::Resource).ok(),
+        extension_dir: bundled(&app, "extension").ok(),
         extension_port: server::PORT,
     }
 }
@@ -232,7 +232,20 @@ fn agent_dir(app: &tauri::AppHandle) -> Result<PathBuf> {
     if cfg!(debug_assertions) {
         return Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.opencode"));
     }
-    app.path().resolve(".opencode", tauri::path::BaseDirectory::Resource).map_err(|e| e.to_string())
+    bundled(app, ".opencode")
+}
+
+/// A folder that comes with the app. On Linux, Tauri only looks in /usr/lib, where a package
+/// would put it. A copy installed by hand has it next to the program.
+fn bundled(app: &tauri::AppHandle, name: &str) -> Result<PathBuf> {
+    if cfg!(target_os = "linux")
+        && let Ok(program) = std::env::current_exe()
+        && let folder = program.with_file_name(name)
+        && folder.is_dir()
+    {
+        return Ok(folder);
+    }
+    app.path().resolve(name, tauri::path::BaseDirectory::Resource).map_err(|e| e.to_string())
 }
 
 /// Runs one AI job: opencode with one of the agents in `.opencode`.

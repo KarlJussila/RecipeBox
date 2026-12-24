@@ -91,12 +91,15 @@ async fn start(data_dir: &Path, agent_dir: &Path) -> Result<Server, String> {
     let home = data_dir.join("opencode/accounts-home");
     std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     let password = uuid::Uuid::new_v4().simple().to_string();
+    // A file, since a pipe that nobody reads would fill up and stop the server.
+    let errors = data_dir.join("opencode/accounts-errors.log");
+    let errors_file = std::fs::File::create(&errors).map_err(|e| e.to_string())?;
     let mut child = crate::opencode::command(&binary, data_dir, agent_dir, &home, &home)
         .args(["serve", "--stdio"])
         .env("OPENCODE_PASSWORD", &password)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(errors_file)
         .spawn()
         .map_err(|e| format!("Couldn't start opencode ({e})"))?;
 
@@ -104,11 +107,17 @@ async fn start(data_dir: &Path, agent_dir: &Path) -> Result<Server, String> {
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     let read = tokio::time::timeout(START_TIMEOUT, stdout.read_line(&mut line)).await;
-    let url = match read {
-        Ok(Ok(_)) => serde_json::from_str::<Value>(&line).ok().and_then(|v| v["url"].as_str().map(String::from)),
-        _ => None,
-    };
-    let address = Address { url: url.ok_or("opencode didn't start")?, password };
+    if read.is_err() {
+        return Err("opencode took too long to start".into());
+    }
+    let url = serde_json::from_str::<Value>(&line).ok().and_then(|v| v["url"].as_str().map(String::from));
+    let url = url.ok_or_else(|| {
+        // The reason comes first, and where in opencode it happened after it.
+        let errors = std::fs::read_to_string(&errors).unwrap_or_default();
+        let reason = errors.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("it gave no reason");
+        format!("opencode didn't start ({reason})")
+    })?;
+    let address = Address { url, password };
 
     let _ = tokio::time::timeout(PLUGINS_TIMEOUT, async {
         loop {
@@ -230,6 +239,21 @@ mod tests {
             usable[0],
             Model { id: "acme/chat".into(), name: "CHAT".into(), provider: "Acme".into(), integration: Some("acme-login".into()) }
         );
+    }
+
+    /// A stand-in for opencode that fails the way it does when it can't create its config folder.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_start_says_why() {
+        use std::os::unix::fs::PermissionsExt;
+        let data = std::env::temp_dir().join(format!("recipebox-start-{}", uuid::Uuid::new_v4()));
+        let program = data.join("opencode/versions").join(crate::install::VERSION).join("opencode");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, "#!/bin/sh\nprintf '\\nError: permission denied\\n  at mkdir\\n' >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let answer = Accounts::default().models(&data, &data).await;
+        std::fs::remove_dir_all(&data).unwrap();
+        assert_eq!(answer, Err("opencode didn't start (Error: permission denied)".into()));
     }
 
     /// Checks the requests against the real opencode, which `install.rs` downloads unless

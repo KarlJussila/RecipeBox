@@ -14,7 +14,7 @@ use tokio::process::Command;
 
 /// To move to another version, take the size and SHA-256 of its files from
 /// https://api.github.com/repos/anomalyco/opencode/releases/tags/v<version>.
-const VERSION: &str = "2.6.7";
+pub const VERSION: &str = "2.6.7";
 
 struct Archive {
     file: &'static str,
