@@ -1,12 +1,12 @@
 # Reading a page
 
-The messages Recipe Box sends while the model sorts a recipe from a page into its buckets: the job's first message, and the results of the model's tool calls. The page is in page.md, one line per line of text on the page. Each section is one message, and the app fills in the words in braces.
+The messages Recipe Box sends while the model sorts a recipe from a page into its categories: the job's first message, and the results of the model's tool calls. The page is in page.md, one line per line of text on the page. Each section is one message, and the app fills in the words in braces.
 
 ## start
 
-{about}
+Read page.md and save its recipe.
 
-The page is in page.md. Load the recipe-buckets skill, and follow its steps to save the first recipe on the page.
+{about}
 
 ## not finished
 
@@ -22,12 +22,12 @@ Nothing is in ingredients or steps yet.
 
 ## put
 
-{bucket} now has lines {numbers}:
+{category} now has lines {numbers}:
 {lines}
 
 ## put: empty
 
-{bucket} is empty now.
+{category} is empty now.
 
 ## put: heading
 
@@ -43,7 +43,7 @@ Nothing is in ingredients or steps yet.
 
 ## put: left out
 
-None of those lines can go in {bucket}:
+None of those lines can go in {category}:
 {lines}
 
 ## left out
@@ -57,19 +57,24 @@ Taken out of {from}: lines {lines}.
 
 ## dropped
 
-No longer in {bucket}: lines {lines}.
+No longer in {category}: lines {lines}.
 
 ## description: below the ingredients
 
 Taken out of description, since they're below the ingredients now: lines {lines}.
 
+## put: added kept
+
+ingredients also keeps the ones added from inside sentences:
+{lines}
+
+## put: colon above
+
+Line {line}, right above line {next}, isn't in any category: "{text}". If it heads the lines under it, it goes with them.
+
 ## put: already
 
-Nothing changed. {bucket} already has exactly lines {lines}.
-
-## unused: already
-
-Nothing changed. Lines {lines} aren't in any bucket.
+Nothing changed. {category} already has exactly lines {lines}.
 
 ## in a sentence
 
@@ -109,12 +114,12 @@ Saved. {details}
 
 ## check
 
-In {bucket}:
+In {category}:
 {lines}
 
 ## check: empty
 
-{bucket} is empty.
+{category} is empty.
 
 ## name: empty
 
@@ -124,6 +129,10 @@ Give the recipe's name.
 
 page.md doesn't have "{name}" in it, and it isn't the page title. The closest words on the page are:
 {closest}
+
+## servings: not on the page
+
+Servings weren't saved: page.md doesn't say it serves "{servings}". Leave them out unless the page gives them.
 
 ## the page title
 
@@ -137,9 +146,9 @@ The page writes the name "{name}", so it's saved that way.
 
 "{name}" only appears on the page as a link to another page. If the page writes out a different recipe, set that one's name instead.
 
-## bucket: unknown
+## category: unknown
 
-There's no bucket called "{bucket}". The buckets are {buckets}.
+There's no category called "{category}". The categories are {categories}.
 
 ## lines: unreadable
 

@@ -1,5 +1,5 @@
 // Recipe Box's tools. The model reads the page from page.md with OpenCode's own read and grep tools,
-// and sorts the recipe's lines into the buckets Recipe Box keeps it in, by their line numbers in
+// and sorts the recipe's lines into the categories Recipe Box keeps it in, by their line numbers in
 // page.md. Each call goes to the app, which checks it against the page and replies with what it did or
 // what to fix.
 import type { Plugin } from "@opencode/plugin"
@@ -17,36 +17,36 @@ interface RecipeTool {
 }
 const tools: RecipeTool[] = [
   // Reading a page (agent/recipebox-reader.md).
-  { name: "put_lines",
-    description: "Sets one of the recipe's buckets to exactly these lines of page.md, taking them out of any other bucket. Lines put in unused are taken out of every bucket.",
+  { name: "set_category",
+    description: "Replaces the lines in a category of the recipe with these lines from page.md.",
     properties: {
-      bucket: { type: "string", enum: ["ingredients", "steps", "notes", "description", "unused"], description: "The bucket to put the lines in" },
-      lines: text(`The lines' numbers in page.md, like "8-9, 17-19, 24", or "none" to empty the bucket`),
+      category: { type: "string", enum: ["ingredients", "steps", "notes", "description"], description: "The category to set" },
+      lines: text(`Line numbers in page.md, like "8-9, 17-19, 24", or "none" to empty the category`),
     },
-    required: ["bucket", "lines"] },
+    required: ["category", "lines"] },
   { name: "add_ingredient",
-    description: "Adds an ingredient that's named inside a sentence, rather than on a line of its own, to the ingredients.",
+    description: "Adds an ingredient that is written in prose, rather than on its own line.",
     properties: {
-      line: line("The sentence's line number in page.md"),
-      text: text("The ingredient with its amount, copied from the sentence, like \"2 cups flour\""),
+      line: line("The line number in page.md it's written on"),
+      text: text("The ingredient and its amount, copied as written"),
     },
     required: ["line", "text"] },
   { name: "set_recipe_details",
-    description: "Saves the recipe's name, and how many it serves and how long it takes, as the page states them.",
+    description: "Sets the recipe name, servings, and/or cook time.",
     properties: {
       name: text("The recipe's name, as the page writes it"),
-      servings: { type: ["string", "null"], description: `How many people it serves, like "4" or "6 to 8". Leave it out if the page doesn't say` },
-      prepMinutes: minutes("Preparation time in minutes"),
-      cookMinutes: minutes("Cooking or baking time in minutes"),
-      totalMinutes: minutes("Total time in minutes, only if the page states a total"),
+      servings: { type: ["string", "null"], description: `The number of servings (like "4" or "6-8"). Leave out if the page doesn't specify.` },
+      prepMinutes: minutes("Prep time in minutes. Leave out if the page doesn't specify."),
+      cookMinutes: minutes("Cook time in minutes. Leave out if the page doesn't specify."),
+      totalMinutes: minutes("Total time in minutes. Leave out if the page doesn't specify."),
     },
     required: [] },
-  { name: "check_bucket",
-    description: "Shows the lines in a bucket.",
+  { name: "check_category",
+    description: "Shows the lines in a category.",
     properties: {
-      bucket: { type: "string", enum: ["ingredients", "steps", "notes", "description", "unused"], description: "The bucket to show" },
+      category: { type: "string", enum: ["ingredients", "steps", "notes", "description"], description: "The category to show" },
     },
-    required: ["bucket"] },
+    required: ["category"] },
 
   // Tagging (agent/recipebox-tagger.md).
   { name: "set_tags",
