@@ -34,3 +34,15 @@ export function groupTags<T extends { name: string }>(tags: T[], categoryOf: (t:
   }
   return [...groups.entries()].filter(([, list]) => list.length > 0);
 }
+
+const plain = (name: string) => ` ${name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()}`;
+
+/**
+ * The tags a typed name could mean: those containing it, and those it extends, so "eggs"
+ * still finds "Egg" before a second tag for the same thing is made.
+ */
+export function findTags(tags: Tag[], typed: string): Tag[] {
+  const query = plain(typed);
+  if (query === " ") return tags;
+  return tags.filter((t) => plain(t.name).includes(query.trim()) || query.includes(plain(t.name)));
+}

@@ -2,7 +2,7 @@ import { Check, ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "../lib/api";
 import { headlineCase } from "../lib/extract/text";
-import { CATEGORY_NAMES, groupTags, OTHER, type Tag } from "../lib/tags";
+import { CATEGORY_NAMES, findTags, groupTags, OTHER, type Tag } from "../lib/tags";
 import { Button, cx, Dialog, Eyebrow, IconButton, Input, useToast } from "./ui";
 
 function CategorySelect({ value, onChange, label, className }: { value: string; onChange: (category: string) => void; label: string; className?: string }) {
@@ -26,15 +26,15 @@ function CategorySelect({ value, onChange, label, className }: { value: string; 
   );
 }
 
-function NewTagForm({ tags, onChanged }: { tags: Tag[]; onChanged: () => void }) {
+/** Finds tags in the list below as a name is typed, and adds the name when it's new. */
+function FindOrAddForm({ name, setName, tags, onChanged }: { name: string; setName: (name: string) => void; tags: Tag[]; onChanged: () => void }) {
   const toast = useToast();
-  const [name, setName] = useState("");
   const [category, setCategory] = useState("");
   const newName = headlineCase(name.trim().replace(/\s+/g, " "));
   const exists = tags.some((t) => t.name.toLowerCase() === newName.toLowerCase());
   return (
     <form
-      className="mb-6 flex gap-2"
+      className="mb-5 flex gap-2"
       onSubmit={async (e) => {
         e.preventDefault();
         if (!newName || exists) return;
@@ -44,7 +44,7 @@ function NewTagForm({ tags, onChanged }: { tags: Tag[]; onChanged: () => void })
         onChanged();
       }}
     >
-      <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="New tag, like Thanksgiving" aria-label="New tag name" className="flex-1" />
+      <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Find or create a tag" aria-label="Find or create a tag" className="flex-1" />
       <CategorySelect value={category} onChange={setCategory} label="Category for the new tag" className="h-11 w-36 shrink-0" />
       <Button type="submit" variant="primary" icon={<Plus className="size-4" />} className="h-11" disabled={!name.trim() || exists} title={exists ? "There's already a tag with this name" : undefined}>
         Add
@@ -141,16 +141,27 @@ export function ManageTagsDialog({
   counts: [string, number][];
   onChanged: () => void;
 }) {
-  const countOf = new Map(counts);
-  const groups = groupTags(tags, (t) => t.category);
   return (
     <Dialog open={open} onClose={onClose} title="Organize tags" width="max-w-xl">
+      <TagList tags={tags} counts={counts} onChanged={onChanged} />
+    </Dialog>
+  );
+}
+
+function TagList({ tags, counts, onChanged }: { tags: Tag[]; counts: [string, number][]; onChanged: () => void }) {
+  const [text, setText] = useState("");
+  const countOf = new Map(counts);
+  const found = findTags(tags, text);
+  return (
+    // Tall enough to fill the dialog, so it doesn't shrink and move the box being typed in.
+    <div className="min-h-[calc(85vh-104px)]">
       <p className="mb-4 text-[15px] leading-relaxed text-ink-soft">
         Add your own tags, move a tag to another group, or rename it to the name of another tag to combine them.
       </p>
-      <NewTagForm tags={tags} onChanged={onChanged} />
+      <FindOrAddForm name={text} setName={setText} tags={tags} onChanged={onChanged} />
+      {found.length === 0 && <p className="text-[15px] text-ink-faint">{text.trim() ? "No tag like that yet." : "No tags yet."}</p>}
       <div className="space-y-6">
-        {groups.map(([category, list]) => (
+        {groupTags(found, (t) => t.category).map(([category, list]) => (
           <section key={category}>
             <Eyebrow className="mb-1">{category}</Eyebrow>
             <ul>
@@ -161,6 +172,6 @@ export function ManageTagsDialog({
           </section>
         ))}
       </div>
-    </Dialog>
+    </div>
   );
 }
