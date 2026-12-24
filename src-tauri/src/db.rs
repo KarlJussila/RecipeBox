@@ -403,11 +403,12 @@ impl Db {
     }
 
     /// The recipe most recently saved, from those waiting for tags and saved at `since` or later.
-    pub fn next_untagged(&self, since: &str) -> Result<Option<String>> {
+    pub fn next_untagged(&self, since: &str, except: &[String]) -> Result<Option<String>> {
         self.conn
             .query_row(
-                "SELECT id FROM recipes WHERE needs_tags AND created_at >= ?1 ORDER BY created_at DESC LIMIT 1",
-                [since],
+                "SELECT id FROM recipes WHERE needs_tags AND created_at >= ?1
+                 AND id NOT IN (SELECT value FROM json_each(?2)) ORDER BY created_at DESC LIMIT 1",
+                [since, &serde_json::to_string(except).map_err(err)?],
                 |r| r.get(0),
             )
             .optional()
@@ -750,11 +751,15 @@ mod tests {
             db.conn.execute("UPDATE recipes SET created_at = ?2 WHERE id = ?1", params![r.id, saved]).unwrap();
         }
         let since = "2026-02-01T00:00:00Z";
-        let title = |db: &Db, since: &str| db.next_untagged(since).unwrap().map(|id| db.get(&id).unwrap().unwrap().title);
+        let title = |db: &Db, since: &str| db.next_untagged(since, &[]).unwrap().map(|id| db.get(&id).unwrap().unwrap().title);
         assert_eq!(db.count_untagged(since).unwrap(), Untagged { older: 1, newer: 2 });
         for expected in ["Newest", "New"] {
             assert_eq!(title(&db, since).as_deref(), Some(expected));
-            let id = db.next_untagged(since).unwrap().unwrap();
+            let id = db.next_untagged(since, &[]).unwrap().unwrap();
+            // Another one while that one is being tagged.
+            let other = db.next_untagged(since, std::slice::from_ref(&id)).unwrap();
+            assert_eq!(other.is_some(), expected == "Newest");
+            assert_ne!(other.as_ref(), Some(&id));
             db.set_tags(&id, &[], &HashMap::new()).unwrap();
         }
         assert_eq!(title(&db, since), None);

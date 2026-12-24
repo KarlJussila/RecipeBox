@@ -89,10 +89,11 @@ fn list_recipes(state: State<AppState>) -> Result<Vec<RecipeSummary>> {
     Ok(recipes)
 }
 
-/// The next recipe waiting for automatic tagging, newest first, from those saved at `since` or later.
+/// The next recipe waiting for automatic tagging, newest first, from those saved at `since` or later
+/// that aren't in `except`.
 #[tauri::command]
-fn next_untagged(state: State<AppState>, since: String) -> Result<Option<String>> {
-    state.db.lock().unwrap().next_untagged(&since)
+fn next_untagged(state: State<AppState>, since: String, except: Vec<String>) -> Result<Option<String>> {
+    state.db.lock().unwrap().next_untagged(&since, &except)
 }
 
 #[tauri::command]

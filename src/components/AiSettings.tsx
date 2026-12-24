@@ -1,6 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, Check, ChevronRight, ExternalLink } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, ExternalLink } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   accounts,
   fillForm,
@@ -14,6 +14,7 @@ import {
 } from "../lib/accounts";
 import { api, type AiModel, type AiSettings, type Untagged } from "../lib/api";
 import { activeModel, testModel } from "../lib/llm";
+import { MOST_AT_ONCE, tagsAtOnce } from "../lib/tagQueue";
 import { Button, Checkbox, cx, Dialog, Field, Input, Spinner, Switch } from "./ui";
 
 /** Now, written the way recipes' saved times are, so the two can be compared. */
@@ -192,6 +193,7 @@ function AiSetup({ ai, onSave }: { ai: AiSettings; onSave: SaveAi }) {
 
   return (
     <>
+      <Tagging ai={ai} onSave={onSave} />
       <Section title="Accounts">
         {error ? (
           <div className="flex items-center justify-between gap-4">
@@ -244,7 +246,6 @@ function AiSetup({ ai, onSave }: { ai: AiSettings; onSave: SaveAi }) {
         <ModelPicker models={models} value={ai.model} onChange={(model) => void onSave({ model })} />
       </Section>
 
-      <Tagging ai={ai} onSave={onSave} />
       <SignInDialog
         open={signingIn}
         services={services ?? []}
@@ -407,7 +408,59 @@ function Tagging({ ai, onSave }: { ai: AiSettings; onSave: SaveAi }) {
           Tag {recipes(waiting.older, "older ")}
         </Button>
       )}
+      <Advanced ai={ai} onSave={onSave} />
     </section>
+  );
+}
+
+function Advanced({ ai, onSave }: { ai: AiSettings; onSave: SaveAi }) {
+  const [open, setOpen] = useState(false);
+  const saved = tagsAtOnce(ai);
+  /** Where the slider is, which is saved once it's let go. */
+  const [atOnce, setAtOnce] = useState(saved);
+  const save = () => {
+    if (atOnce !== saved) void onSave({ atOnce });
+  };
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="-ml-1 inline-flex items-center gap-1 rounded px-1 text-sm font-semibold text-ink-soft hover:text-ink"
+      >
+        <ChevronDown className={cx("size-4 transition-transform duration-150", !open && "-rotate-90")} />
+        Advanced
+      </button>
+      {open && (
+        <div className="mt-3">
+          <div className="flex items-center gap-4">
+            <label htmlFor="at-once" className="text-[15px] text-ink">
+              Recipes to tag at once
+            </label>
+            <input
+              id="at-once"
+              type="range"
+              min={1}
+              max={MOST_AT_ONCE}
+              value={atOnce}
+              onChange={(e) => setAtOnce(Number(e.target.value))}
+              onPointerUp={save}
+              onKeyUp={save}
+              onBlur={save}
+              className="slider min-w-0 flex-1"
+              style={{ "--at": `${((atOnce - 1) / (MOST_AT_ONCE - 1)) * 100}%` } as CSSProperties}
+            />
+            <output htmlFor="at-once" className="w-4 text-right text-[15px] font-semibold text-ink tabular-nums">
+              {atOnce}
+            </output>
+          </div>
+          <p className="mt-1.5 text-sm leading-snug text-ink-soft">
+            More is faster, but some AI services turn away requests when too many arrive together.
+          </p>
+        </div>
+      )}
+    </div>
   );
 }
 

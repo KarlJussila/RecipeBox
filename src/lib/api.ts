@@ -32,6 +32,8 @@ export interface AiSettings {
    * recipes already in the box are left alone. Empty once the cook asks for those to be tagged too.
    */
   tagFrom: string;
+  /** How many recipes to tag at the same time. One when it isn't set. */
+  atOnce?: number;
 }
 
 /** How many recipes are waiting for tags, saved before and after some time. */
@@ -130,7 +132,8 @@ export function imageSrc(file: string | null, card = false): string | null {
 
 export const api = {
   listRecipes: () => invoke<RecipeSummary[]>("list_recipes"),
-  nextUntagged: (since: string) => invoke<string | null>("next_untagged", { since }),
+  /** The newest recipe waiting for tags, saved at `since` or later, that isn't one of `except`. */
+  nextUntagged: (since: string, except: string[]) => invoke<string | null>("next_untagged", { since, except }),
   countUntagged: (since: string) => invoke<Untagged>("count_untagged", { since }),
   getRecipe: (id: string) => invoke<Recipe | null>("get_recipe", { id }),
   saveRecipe: (recipe: Recipe) => invoke<Recipe>("save_recipe", { recipe }),

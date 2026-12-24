@@ -53,7 +53,7 @@ Open **Settings → AI** and turn on **Use AI**.
 2. Click **Sign in to a service…** and pick one, such as OpenAI. Sign in through the browser, or paste an API key. Some models from OpenCode itself need no account.
 3. Pick a model. To see that it works, click **Check** beside it, which tags a made-up recipe.
 
-From then on, new recipes are tagged as they're saved. Recipes already in the box are left alone until you click **Tag … older recipes**.
+From then on, new recipes are tagged as they're saved. Recipes already in the box are left alone until you click **Tag … older recipes**. They're tagged one at a time; to go faster, open **Advanced** and raise **Recipes to tag at once**.
 
 To tag one recipe, open it, click the **+** tab, and click **Auto-tag** at the bottom of the menu. It adds to the tags already there, and works with automatic tagging off.
 
@@ -111,6 +111,7 @@ src/                  React frontend
   lib/extract/        schema.org recipe extraction (pure TS, unit tested)
   lib/importer.ts     page → saved recipe pipeline
   lib/llm.ts          AI jobs and their tools, tagging
+  lib/tagQueue.ts     which recipe is tagged next, and how many at once
   lib/reader.ts       reads recipes from pages without recipe data
   lib/accounts.ts     signing in to AI services
   lib/tags.ts         tag categories

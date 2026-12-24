@@ -16,14 +16,12 @@ import { importHtml, importUrl, tagRecipe, type ImportResult } from "./lib/impor
 import { activeModel } from "./lib/llm";
 import { turnPage } from "./lib/motion";
 import { chooseRecipeFile, countRecipes, exportRecipes } from "./lib/recipeFiles";
+import { RETRY_MAX_MS, tagQueue, tagsAtOnce } from "./lib/tagQueue";
 import { INDEX_QUERY, SHEET_QUERY, useMedia } from "./lib/useMedia";
 import type { Recipe, RecipeSummary } from "./lib/types";
 import { allTagCounts, NO_FILTERS, useFilteredRecipes, useLibrary, type Filters } from "./state";
 
 type View = { name: "list" } | { name: "recipe"; id: string } | { name: "edit"; id: string | null; from: View };
-
-const RETAG_INTERVAL_MS = 15 * 60 * 1000;
-const RETRY_MIN_MS = 60 * 1000;
 
 /** The AI settings when recipes are to be tagged on their own, or null. */
 function autoTagging(settings: Settings | null): AiSettings | null {
@@ -81,67 +79,35 @@ export default function App() {
   }, []);
 
   // ---- Automatic tagging ---------------------------------------------------
-  // With AI on, recipes are saved untagged and tagged afterwards, so imports never wait on
-  // the AI service. Anything left untagged (offline, service hiccup) is retried soon,
-  // backing off to every 15 minutes. A recipe whose tags were asked for on its own page goes
-  // next, whether or not the rest are tagged automatically.
-  const taggingRun = useRef(false);
-  const askedFor = useRef<string[]>([]);
-  const retryTimer = useRef(0);
-  const retryDelay = useRef(RETRY_MIN_MS);
-  const tagPending = useCallback(
-    async (opts: { reportErrors?: boolean } = {}) => {
-      if (taggingRun.current || (askedFor.current.length === 0 && !autoTagging(settingsRef.current))) return;
-      taggingRun.current = true;
-      window.clearTimeout(retryTimer.current);
-      let failed = false;
-      try {
-        // Asked again each time so recipes imported meanwhile are included, and so a change
-        // in Settings takes effect after the recipe being tagged.
-        for (;;) {
-          const asked = askedFor.current.shift();
-          // After a failure, only recipes that were asked for are still tried.
-          const auto = failed ? null : autoTagging(settingsRef.current);
-          const id = asked ?? (auto && (await api.nextUntagged(auto.tagFrom)));
-          if (!id) {
-            if (askedFor.current.length > 0) continue;
-            break;
-          }
-          setTagging((s) => new Set(s).add(id));
-          try {
-            const model = activeModel(settingsRef.current?.ai);
-            if (!model) throw new Error("AI is off");
-            const added = await tagRecipe(id, model);
-            if (asked && added === 0) toast({ message: "The AI found no more tags to add", tone: "info" });
-          } catch (e) {
-            if (asked || opts.reportErrors) toast({ message: `Couldn't choose tags: ${e instanceof Error ? e.message : e}`, tone: "error" });
-            failed = true;
-            continue;
-          } finally {
-            setTagging((s) => {
-              const rest = new Set(s);
-              rest.delete(id);
-              return rest;
-            });
-          }
-          retryDelay.current = RETRY_MIN_MS;
-          await refresh();
-        }
-      } finally {
-        taggingRun.current = false;
-      }
-      if (failed) {
-        retryTimer.current = window.setTimeout(() => void tagPending(), retryDelay.current);
-        retryDelay.current = Math.min(retryDelay.current * 2, RETAG_INTERVAL_MS);
-      }
-    },
-    [refresh, toast],
-  );
-  const chooseTags = (id: string) => {
-    askedFor.current.push(id);
-    setTagging((s) => new Set(s).add(id));
-    void tagPending();
+  // The library is read again a moment after a recipe is tagged, so several finishing close
+  // together are shown at once.
+  const refreshTimer = useRef(0);
+  const refreshSoon = () => {
+    refreshTimer.current ||= window.setTimeout(() => {
+      refreshTimer.current = 0;
+      void refresh();
+    }, 1000);
   };
+  // Settings are read from the ref, so a change takes effect with the next recipe.
+  const [queue] = useState(() =>
+    tagQueue({
+      atOnce: () => tagsAtOnce(settingsRef.current?.ai),
+      next: async (except) => {
+        const auto = autoTagging(settingsRef.current);
+        return auto && api.nextUntagged(auto.tagFrom, except);
+      },
+      tag: async (id, asked) => {
+        const model = activeModel(settingsRef.current?.ai);
+        if (!model) throw new Error("AI is off");
+        const added = await tagRecipe(id, model);
+        if (!asked) return refreshSoon();
+        if (added === 0) toast({ message: "The AI found no more tags to add", tone: "info" });
+        await refresh();
+      },
+      onBusy: setTagging,
+      onError: (e) => toast({ message: `Couldn't choose tags: ${e instanceof Error ? e.message : e}`, tone: "error" }),
+    }),
+  );
 
   // An update of the app can need a newer opencode. It's downloaded right away, so the first
   // recipe that needs the AI doesn't wait for it. A failure is tried again by that recipe's job.
@@ -153,10 +119,10 @@ export default function App() {
   const autoTag = Boolean(autoTagging(settings));
   useEffect(() => {
     if (!autoTag) return;
-    void tagPending();
-    const timer = window.setInterval(() => void tagPending(), RETAG_INTERVAL_MS);
+    queue.start();
+    const timer = window.setInterval(() => queue.start(), RETRY_MAX_MS);
     return () => window.clearInterval(timer);
-  }, [autoTag, settings, tagPending]);
+  }, [autoTag, settings, queue]);
 
   // ---- Importing -----------------------------------------------------------
   const finishImport = useCallback(
@@ -168,10 +134,10 @@ export default function App() {
         toast({ message: `“${result.title}” is already in your recipe box.`, tone: "info" });
       } else {
         toast({ message: `Saved “${result.title}”`, tone: "success" });
-        void tagPending({ reportErrors: true });
+        queue.start({ reportErrors: true });
       }
     },
-    [refresh, tagPending, toast],
+    [refresh, queue, toast],
   );
 
   const importFromUrl = useCallback(
@@ -195,8 +161,6 @@ export default function App() {
   toastRef.current = toast;
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
-  const tagPendingRef = useRef(tagPending);
-  tagPendingRef.current = tagPending;
   useEffect(() => {
     let running = false;
     let again = false;
@@ -216,7 +180,7 @@ export default function App() {
         tone: failed ? "info" : "success",
         busy: false,
       });
-      void refreshRef.current().then(() => tagPendingRef.current());
+      void refreshRef.current().then(() => queue.start());
     };
     const noteBatchPage = (batch: { index: number; total: number }, result: ImportResult) => {
       run ??= { progress: toastRef.current({ message: "", tone: "info", busy: true }, 0), saved: 0, failed: 0, refreshedAt: 0, idle: 0 };
@@ -228,7 +192,7 @@ export default function App() {
       run.idle = window.setTimeout(finishRun, 60_000);
       if (Date.now() - run.refreshedAt > 5000) {
         run.refreshedAt = Date.now();
-        void refreshRef.current().then(() => tagPendingRef.current());
+        void refreshRef.current().then(() => queue.start());
       }
     };
 
@@ -268,7 +232,7 @@ export default function App() {
     void drain();
     const unlisten = listen("import-requested", () => void drain());
     return () => void unlisten.then((fn) => fn());
-  }, []);
+  }, [queue]);
 
   // Pasting or dropping a link anywhere (outside a text field) imports it.
   useEffect(() => {
@@ -338,7 +302,7 @@ export default function App() {
         toast({ message: `Couldn’t import: ${e}`, tone: "error" }, 8000);
       }
       await refresh();
-      void tagPending();
+      queue.start();
       return true;
     };
     const src = await chooseRecipeFile();
@@ -483,7 +447,7 @@ export default function App() {
                 refreshKey={refreshKey}
                 allTags={tags}
                 tagging={tagging.has(view.id)}
-                onChooseTags={activeModel(settings?.ai) ? () => chooseTags(view.id) : undefined}
+                onChooseTags={activeModel(settings?.ai) ? () => queue.ask(view.id) : undefined}
                 sheetSlot={sheetMode ? sheetSlot : null}
                 alone={alone}
                 onBack={backToList}
