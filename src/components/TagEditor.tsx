@@ -373,7 +373,7 @@ export function TagEditor({
                     suggestions.length,
                     <>
                       <Sparkles className="size-3.5 shrink-0" />
-                      Choose tags with AI
+                      Auto-tag
                     </>,
                     suggestions.length > 0 ? "mt-1 border-t border-line pt-1" : undefined,
                   )}
