@@ -17,3 +17,5 @@ Choose the tags from the list in the message that she would look under to find t
 - Cuisine: only when the recipe plainly belongs to one.
 - Method: only when the recipe is made that way.
 - Dietary: only when the recipe says so itself, in its title, description, or website keywords.
+
+If a tag you choose falls under a broader tag that's also on the list, choose both, such as Chicken and Poultry.
