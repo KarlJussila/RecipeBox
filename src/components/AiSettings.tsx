@@ -327,7 +327,7 @@ function ModelPicker({ models, value, onChange }: { models: AiModel[] | null; va
   return (
     <div className="space-y-2">
       <Input type="search" aria-label="Search models" placeholder="Search models" value={query} onChange={(e) => setQuery(e.target.value)} spellCheck={false} />
-      <div className="scrollbar-quiet max-h-64 overflow-y-auto rounded ring-1 ring-line">
+      <div className="scrollbar-quiet max-h-64 overflow-y-auto overscroll-contain rounded ring-1 ring-line">
         {providers.length === 0 && <p className="px-3.5 py-3 text-[15px] text-ink-soft">No model matches “{query}”.</p>}
         {providers.map(([provider, list]) => (
           <div key={provider} role="group" aria-label={provider} className="py-1.5">
@@ -516,7 +516,7 @@ function ServiceList({ services, onChoose }: { services: Service[]; onChoose: (s
     <>
       <Input type="search" aria-label="Search services" placeholder="Search services" value={query} onChange={(e) => setQuery(e.target.value)} spellCheck={false} />
       {shown.length === 0 && <p className="text-[15px] text-ink-soft">No service matches “{query}”.</p>}
-      <ul className="scrollbar-quiet max-h-96 divide-y divide-line overflow-y-auto">
+      <ul className="scrollbar-quiet max-h-96 divide-y divide-line overflow-y-auto overscroll-contain">
         {shown.map((s) => (
           <li key={s.id}>
             <Row onClick={() => onChoose(s)} note={s.connections.length > 0 ? "Signed in" : undefined}>
