@@ -85,7 +85,7 @@ const STARTER_TAGS: &[(&str, &[&str])] = &[
         "Dish",
         &[
             "Main Dish", "Side Dish", "Soup", "Stew", "Curry", "Salad", "Sandwich", "Casserole", "Breakfast", "Snack", "Dips & Spreads",
-            "Bread", "Muffins", "Sauce", "Drink", "Dessert", "Cake", "Cookies", "Bars", "Pie", "Tart", "Galette",
+            "Roast", "Bread", "Muffins", "Pastry", "Sauce", "Drink", "Dessert", "Cake", "Cookies", "Bars", "Pie", "Tart", "Galette",
         ],
     ),
     (
@@ -94,23 +94,23 @@ const STARTER_TAGS: &[(&str, &[&str])] = &[
             // Meat and fish
             "Poultry", "Chicken", "Turkey", "Red Meat", "Beef", "Pork", "Sausage", "Bacon", "Fish", "Salmon", "Seafood", "Shrimp",
             // Pasta, grains, and beans
-            "Pasta", "Noodles", "Orzo", "Gnocchi", "Couscous", "Rice", "Beans", "Chickpeas", "Lentils", "Peas", "Tofu",
+            "Pasta", "Noodles", "Orzo", "Gnocchi", "Couscous", "Rice", "Beans", "Chickpea", "Lentil", "Peas", "Tofu",
             // Eggs and cheese
-            "Eggs", "Cheese", "Feta", "Ricotta",
+            "Egg", "Cheese", "Feta", "Ricotta",
             // Vegetables
-            "Potatoes", "Sweet Potatoes", "Spinach", "Kale", "Cabbage", "Broccoli", "Cauliflower", "Brussels Sprouts", "Asparagus",
-            "Green Beans", "Corn", "Carrots", "Squash", "Pumpkin", "Zucchini", "Eggplant", "Tomatoes", "Mushrooms",
+            "Potato", "Sweet Potato", "Spinach", "Kale", "Cabbage", "Broccoli", "Cauliflower", "Brussels Sprout", "Asparagus",
+            "Green Beans", "Corn", "Carrot", "Squash", "Pumpkin", "Zucchini", "Eggplant", "Tomato", "Mushroom",
             // Fruit and nuts
-            "Fruit", "Apples", "Bananas", "Berries", "Citrus", "Lemons", "Coconut", "Nuts", "Walnuts", "Peanuts",
+            "Fruit", "Apple", "Banana", "Berries", "Citrus", "Lemon", "Coconut", "Nut", "Walnut", "Pecan", "Peanut",
             // Flavors
-            "Basil", "Pesto", "Tahini", "Miso", "Gochujang", "Chocolate", "Vanilla",
+            "Garlic", "Basil", "Pesto", "Tahini", "Miso", "Gochujang", "Harissa", "Chocolate", "Vanilla",
         ],
     ),
     (
         "Cuisine",
         &[
             "Italian", "French", "Greek", "Spanish", "Eastern European", "Middle Eastern", "North African", "Indian", "Chinese",
-            "Japanese", "Korean", "Thai", "Vietnamese", "Latin American",
+            "Japanese", "Korean", "Thai", "Vietnamese", "Latin American", "Mexican",
         ],
     ),
     ("Dietary", &["Vegetarian", "Vegan", "Gluten-Free", "Dairy-Free"]),
