@@ -1,6 +1,8 @@
+mod accounts;
 mod backup;
 mod db;
 mod fetch;
+mod install;
 mod opencode;
 mod server;
 mod thumbs;
@@ -13,7 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::ipc::{InvokeBody, Request};
+use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::{Manager, State};
 
 use db::{Db, Recipe, RecipeSummary};
@@ -23,6 +25,8 @@ pub struct AppState {
     pub db: Mutex<Db>,
     pub imports: ImportBridge,
     pub jobs: tools::Jobs,
+    accounts: accounts::Accounts,
+    cancel_install: tokio::sync::Notify,
     data_dir: PathBuf,
     images_dir: PathBuf,
     /// Each photo's height over its width, by file name. A photo's file is never rewritten
@@ -83,10 +87,15 @@ fn list_recipes(state: State<AppState>) -> Result<Vec<RecipeSummary>> {
     Ok(recipes)
 }
 
-/// The next recipe waiting for automatic tagging, newest first.
+/// The next recipe waiting for automatic tagging, newest first, from those saved at `since` or later.
 #[tauri::command]
-fn next_untagged(state: State<AppState>) -> Result<Option<String>> {
-    state.db.lock().unwrap().next_untagged()
+fn next_untagged(state: State<AppState>, since: String) -> Result<Option<String>> {
+    state.db.lock().unwrap().next_untagged(&since)
+}
+
+#[tauri::command]
+fn count_untagged(state: State<AppState>, since: String) -> Result<db::Untagged> {
+    state.db.lock().unwrap().count_untagged(&since)
 }
 
 #[tauri::command]
@@ -177,20 +186,44 @@ fn save_image_bytes(state: State<AppState>, request: Request) -> Result<String> 
     }
 }
 
-#[derive(Serialize)]
-struct OpencodeStatus {
-    path: Option<PathBuf>,
-    version: Option<String>,
+#[tauri::command]
+fn opencode_status(state: State<AppState>) -> install::Status {
+    install::status(&state.data_dir)
+}
+
+/// Downloads opencode if the app doesn't have it yet, sending the number of bytes so far.
+/// Returns false if `cancel_opencode_install` stopped it.
+#[tauri::command]
+async fn install_opencode(state: State<'_, AppState>, progress: Channel<u64>) -> Result<bool> {
+    let install = install::ensure(&state.data_dir, |done| {
+        let _ = progress.send(done);
+    });
+    tokio::select! {
+        done = install => done.map(|_| true),
+        _ = state.cancel_install.notified() => Ok(false),
+    }
 }
 
 #[tauri::command]
-async fn opencode_status() -> OpencodeStatus {
-    let path = opencode::find_binary();
-    let version = match &path {
-        Some(p) => opencode::version(p).await,
-        None => None,
-    };
-    OpencodeStatus { path, version }
+fn cancel_opencode_install(state: State<AppState>) {
+    state.cancel_install.notify_waiters();
+}
+
+/// Asks opencode about its AI services and signs in and out of them (see accounts.rs).
+#[tauri::command]
+async fn opencode_api(app: tauri::AppHandle, state: State<'_, AppState>, method: String, path: String, body: Option<Value>) -> Result<Value> {
+    state.accounts.request(&state.data_dir, &agent_dir(&app)?, &method, &path, body).await
+}
+
+#[tauri::command]
+async fn opencode_models(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Vec<accounts::Model>> {
+    state.accounts.models(&state.data_dir, &agent_dir(&app)?).await
+}
+
+#[tauri::command]
+async fn close_accounts(state: State<'_, AppState>) -> Result<()> {
+    state.accounts.close().await;
+    Ok(())
 }
 
 /// The model's agents, tools, and messages: the repo's `.opencode` in development,
@@ -217,8 +250,8 @@ fn resolve_tool_call(state: State<'_, AppState>, call: String, result: tools::To
     state.jobs.resolve(&call, result);
 }
 
-/// App settings live in a small JSON file next to the database (not in backups,
-/// since they hold the AI service key).
+/// App settings live in a small JSON file next to the database. They aren't in backups,
+/// since they're about this computer.
 #[tauri::command]
 fn get_settings(state: State<AppState>) -> Value {
     std::fs::read_to_string(state.data_dir.join("settings.json"))
@@ -371,7 +404,16 @@ pub fn run() {
                 eprintln!("Daily backup failed: {e}");
             }
             remove_orphan_images(&db, &images_dir);
-            app.manage(AppState { db: Mutex::new(db), imports: ImportBridge::default(), jobs: Default::default(), data_dir, images_dir, aspects: Default::default() });
+            app.manage(AppState {
+                db: Mutex::new(db),
+                imports: ImportBridge::default(),
+                jobs: Default::default(),
+                accounts: Default::default(),
+                cancel_install: Default::default(),
+                data_dir,
+                images_dir,
+                aspects: Default::default(),
+            });
 
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             {
@@ -391,6 +433,7 @@ pub fn run() {
             app_info,
             list_recipes,
             next_untagged,
+            count_untagged,
             get_recipe,
             save_recipe,
             delete_recipe,
@@ -407,6 +450,11 @@ pub fn run() {
             download_image,
             save_image_bytes,
             opencode_status,
+            install_opencode,
+            cancel_opencode_install,
+            opencode_api,
+            opencode_models,
+            close_accounts,
             opencode_run,
             resolve_tool_call,
             get_settings,

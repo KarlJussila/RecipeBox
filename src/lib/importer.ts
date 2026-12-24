@@ -1,7 +1,7 @@
-import { api, type LlmSettings } from "./api";
+import { api } from "./api";
 import { extractFromHtml, readablePage } from "./extract/page";
 import { tidyTitle } from "./extract/text";
-import { llmConfigured, suggestTags } from "./llm";
+import { suggestTags } from "./llm";
 import { extractRecipe } from "./reader";
 import { sectionsToBucket } from "./buckets";
 import { splitTips } from "./steps";
@@ -26,16 +26,17 @@ function stripTracking(url: string): string {
 }
 
 /**
- * Turns a web page into a saved recipe: structured data first, the LLM as a
- * fallback for pages without it. Tagging happens afterwards (see tagRecipe) so a
- * slow or missing AI service never holds up saving.
+ * Turns a web page into a saved recipe: structured data first, the AI model as a
+ * fallback for pages without it, unless `model` is null. Tagging happens afterwards
+ * (see tagRecipe) so a slow AI service never holds up saving.
  */
-export async function importHtml(html: string, pageUrl: string, llm: LlmSettings | undefined): Promise<ImportResult> {
+export async function importHtml(html: string, pageUrl: string, model: string | null): Promise<ImportResult> {
   const { draft, complete, doc } = extractFromHtml(html, pageUrl);
 
-  if (!complete && llmConfigured(llm)) {
+  let failure: string | null = null;
+  if (!complete && model) {
     try {
-      const found = await extractRecipe(llm, readablePage(doc), draft.title || null, draft.sourceUrl);
+      const found = await extractRecipe(model, readablePage(doc), draft.title || null, draft.sourceUrl);
       if (found) {
         Object.assign(draft, {
           ...found,
@@ -44,15 +45,17 @@ export async function importHtml(html: string, pageUrl: string, llm: LlmSettings
         });
       }
     } catch (e) {
-      console.warn("LLM extraction failed", e);
+      failure = e instanceof Error ? e.message : String(e);
     }
   }
   if (draft.ingredients.length === 0 && draft.instructions.length === 0) {
     return {
       status: "error",
-      message: llmConfigured(llm)
-        ? "Couldn't find a recipe on this page."
-        : "This page doesn't have recipe details Recipe Box can read on its own. Setting up an AI service in Settings lets it read pages like this.",
+      message: !model
+        ? "Recipe Box can't read the recipe on this page, so nothing was saved. You can type it in yourself from Add recipe."
+        : failure
+          ? `The AI couldn't read this page: ${failure}`
+          : "Couldn't find a recipe on this page.",
     };
   }
 
@@ -91,20 +94,20 @@ export async function importHtml(html: string, pageUrl: string, llm: LlmSettings
   return { status: "saved", id: saved.id, title: saved.title };
 }
 
-export async function importUrl(url: string, llm: LlmSettings | undefined): Promise<ImportResult> {
+export async function importUrl(url: string, model: string | null): Promise<ImportResult> {
   try {
     const page = await api.fetchPage(url.trim());
-    return await importHtml(page.html, page.url, llm);
+    return await importHtml(page.html, page.url, model);
   } catch (e) {
     return { status: "error", message: String(e) };
   }
 }
 
-/** Asks the LLM for tags and applies them, keeping any tags added by hand meanwhile. */
-export async function tagRecipe(id: string, llm: LlmSettings): Promise<string[] | null> {
+/** Asks the AI for tags and applies them, keeping any tags added by hand meanwhile. */
+export async function tagRecipe(id: string, model: string): Promise<string[] | null> {
   const recipe = await api.getRecipe(id);
   if (!recipe || !recipe.needsTags) return null;
-  const suggested = await suggestTags(llm, recipe, await api.allTags());
+  const suggested = await suggestTags(model, recipe, await api.allTags());
   const merged = [...recipe.tags];
   for (const tag of suggested) {
     if (!merged.some((t) => t.toLowerCase() === tag.name.toLowerCase())) merged.push(tag.name);

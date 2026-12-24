@@ -15,7 +15,7 @@ vi.mock("./api", () => ({ api: { opencodeRun: bridge.run, resolveToolCall: bridg
 
 import { suggestTags } from "./llm";
 
-const llm = { provider: "opencode" as const, model: "test/model", baseUrl: "", apiKey: "" };
+const MODEL = "test/model";
 beforeEach(() => { vi.clearAllMocks(); });
 
 test("accepts all fitting existing tags without a count or category requirement", async () => {
@@ -29,5 +29,5 @@ test("accepts all fitting existing tags without a count or category requirement"
     return "";
   });
   const recipe = { title: "Cake", description: "", ingredients: "", instructions: "", keywords: [] };
-  expect(await suggestTags(llm, recipe, tags)).toHaveLength(6);
+  expect(await suggestTags(MODEL, recipe, tags)).toHaveLength(6);
 });

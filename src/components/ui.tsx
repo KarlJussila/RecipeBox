@@ -116,6 +116,30 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
+export function Switch({ on, disabled, onChange, labelledBy }: { on: boolean; disabled?: boolean; onChange: (on: boolean) => void; labelledBy: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-labelledby={labelledBy}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+      className={cx(
+        "relative h-7 w-12 shrink-0 rounded-full transition-colors duration-150 disabled:opacity-50",
+        on ? "bg-leaf" : "bg-umber/30",
+      )}
+    >
+      <span
+        className={cx(
+          "absolute top-1 left-1 size-5 rounded-full bg-white shadow-[0_1px_2px_rgb(60_40_20/0.3)] transition-transform duration-150",
+          on && "translate-x-5",
+        )}
+      />
+    </button>
+  );
+}
+
 /**
  * A textarea as tall as its text, so it reads like the page around it rather than a box.
  * It measures again when its width changes, since that changes where lines wrap.

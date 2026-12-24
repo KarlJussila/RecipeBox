@@ -9,9 +9,9 @@ import { RecipeView } from "./components/RecipeView";
 import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { cx, isMac, useToast } from "./components/ui";
-import { api, type Settings } from "./lib/api";
+import { api, type AiSettings, type Settings } from "./lib/api";
 import { importHtml, importUrl, tagRecipe, type ImportResult } from "./lib/importer";
-import { effectiveLlm } from "./lib/llm";
+import { activeModel } from "./lib/llm";
 import { turnPage } from "./lib/motion";
 import { INDEX_QUERY, SHEET_QUERY, useMedia } from "./lib/useMedia";
 import type { Recipe, RecipeSummary } from "./lib/types";
@@ -21,6 +21,12 @@ type View = { name: "list" } | { name: "recipe"; id: string } | { name: "edit"; 
 
 const RETAG_INTERVAL_MS = 15 * 60 * 1000;
 const RETRY_MIN_MS = 60 * 1000;
+
+/** The AI settings when recipes are to be tagged on their own, or null. */
+function autoTagging(settings: Settings | null): AiSettings | null {
+  const ai = settings?.ai;
+  return ai && activeModel(ai) && ai.autoTag ? ai : null;
+}
 
 export default function App() {
   const toast = useToast();
@@ -71,26 +77,27 @@ export default function App() {
   }, []);
 
   // ---- Automatic tagging ---------------------------------------------------
-  // Recipes are saved untagged and tagged afterwards, so imports never wait on the
-  // AI service. Anything left untagged (offline, service hiccup) is retried soon,
+  // With AI on, recipes are saved untagged and tagged afterwards, so imports never wait on
+  // the AI service. Anything left untagged (offline, service hiccup) is retried soon,
   // backing off to every 15 minutes.
   const taggingRun = useRef(false);
   const retryTimer = useRef(0);
   const retryDelay = useRef(RETRY_MIN_MS);
   const tagPending = useCallback(
     async (opts: { reportErrors?: boolean } = {}) => {
-      if (taggingRun.current || !settingsRef.current || settingsRef.current.autoTag === false) return;
+      if (taggingRun.current || !autoTagging(settingsRef.current)) return;
       taggingRun.current = true;
       window.clearTimeout(retryTimer.current);
       let failed = false;
       try {
-        // Asked again each time so recipes imported meanwhile are included.
-        for (;;) {
-          const id = await api.nextUntagged();
+        // Asked again each time so recipes imported meanwhile are included, and so a change
+        // in Settings takes effect after the recipe being tagged.
+        for (let ai = autoTagging(settingsRef.current); ai; ai = autoTagging(settingsRef.current)) {
+          const id = await api.nextUntagged(ai.tagFrom);
           if (!id) break;
           setTagging((s) => new Set(s).add(id));
           try {
-            await tagRecipe(id, effectiveLlm(settingsRef.current?.llm));
+            await tagRecipe(id, ai.model);
           } catch (e) {
             if (opts.reportErrors) toast({ message: `Couldn't choose tags: ${e instanceof Error ? e.message : e}`, tone: "error" });
             failed = true;
@@ -116,12 +123,20 @@ export default function App() {
     [refresh, toast],
   );
 
+  // An update of the app can need a newer opencode. It's downloaded right away, so the first
+  // recipe that needs the AI doesn't wait for it. A failure is tried again by that recipe's job.
+  const aiOn = Boolean(settings?.ai?.on);
   useEffect(() => {
-    if (!settings) return;
+    if (aiOn) api.installOpencode().catch(() => {});
+  }, [aiOn]);
+
+  const autoTag = Boolean(autoTagging(settings));
+  useEffect(() => {
+    if (!autoTag) return;
     void tagPending();
     const timer = window.setInterval(() => void tagPending(), RETAG_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [settings, tagPending]);
+  }, [autoTag, settings, tagPending]);
 
   // ---- Importing -----------------------------------------------------------
   const finishImport = useCallback(
@@ -141,7 +156,7 @@ export default function App() {
 
   const importFromUrl = useCallback(
     async (url: string): Promise<string | null> => {
-      const result = await importUrl(url, effectiveLlm(settingsRef.current?.llm));
+      const result = await importUrl(url, activeModel(settingsRef.current?.ai));
       if (result.status === "error") return result.message;
       await finishImport(result);
       return null;
@@ -211,7 +226,7 @@ export default function App() {
               const progress = request.batch ? null : toastRef.current({ message: "Saving recipe…", tone: "info", busy: true }, 0);
               let result: ImportResult;
               try {
-                result = await importHtml(request.html, request.url, effectiveLlm(settingsRef.current?.llm));
+                result = await importHtml(request.html, request.url, activeModel(settingsRef.current?.ai));
               } catch (e) {
                 result = { status: "error", message: String(e) };
               }

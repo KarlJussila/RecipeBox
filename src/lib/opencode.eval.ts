@@ -12,17 +12,15 @@ import type { AiJob } from "./api";
 export type Call = { name: string; arguments: unknown };
 export type Reply = { text: string; endJob: boolean };
 
-/** As config() in opencode.rs. */
-function config(job: AiJob) {
-  if (!job.service) return {};
+/** Adds the OpenAI-compatible service at `url` to opencode, with one model. */
+function config(url: string, model: string) {
   return {
     providers: {
       "recipebox-service": {
         name: "Recipe Box service",
         package: "@opencode/ai/providers/openai-compatible",
-        settings: { baseURL: job.service.baseUrl },
-        models: { [job.model]: { name: job.model, capabilities: { tools: true, input: ["text"], output: ["text"] } } },
-        ...(job.service.apiKey ? { headers: { Authorization: `Bearer ${job.service.apiKey}` } } : {}),
+        settings: { baseURL: url },
+        models: { [model]: { name: model, capabilities: { tools: true, input: ["text"], output: ["text"] } } },
       },
     },
   };
@@ -31,9 +29,10 @@ function config(job: AiJob) {
 /**
  * Runs the job to the end, or until a reply ends it, answering each tool call with `answer`,
  * and returns its session, or null when a reply ended it.
+ * `service` is an OpenAI-compatible service that has the job's model, or "none" for opencode's own models.
  * `sandbox` is the folder opencode runs in, with the job's files; `output` gets opencode's stdout as it arrives.
  */
-export async function runOpencode(job: AiJob, answer: (call: Call) => Promise<Reply>, sandbox: string, output?: (chunk: string) => void): Promise<string | null> {
+export async function runOpencode(job: AiJob, service: string, answer: (call: Call) => Promise<Reply>, sandbox: string, output?: (chunk: string) => void): Promise<string | null> {
   let child: ChildProcess | null = null;
   let session: string | null = null;
   let ended = false;
@@ -65,7 +64,8 @@ export async function runOpencode(job: AiJob, answer: (call: Call) => Promise<Re
   const home = join(sandbox, "..", "opencode-home");
   rmSync(home, { recursive: true, force: true });
   mkdirSync(home, { recursive: true });
-  const model = job.service ? `recipebox-service/${job.model}` : job.model;
+  const own = service === "none";
+  const model = own ? job.model : `recipebox-service/${job.model}`;
   try {
     await new Promise<void>((done, fail) => {
       const args = ["run", "--standalone", "--agent", job.agent, "--format", "json", "-m", model, ...(job.session ? ["--session", job.session] : [])];
@@ -73,7 +73,7 @@ export async function runOpencode(job: AiJob, answer: (call: Call) => Promise<Re
         cwd: sandbox,
         env: {
           ...process.env,
-          OPENCODE_CONFIG_CONTENT: JSON.stringify(config(job)),
+          OPENCODE_CONFIG_CONTENT: JSON.stringify(own ? {} : config(service, job.model)),
           OPENCODE_CONFIG_DIR: resolve(".opencode"),
           OPENCODE_DISABLE_CLAUDE_CODE: "1",
           OPENCODE_TEST_HOME: home,

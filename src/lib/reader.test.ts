@@ -29,7 +29,7 @@ import { headingText } from "./page-lines";
 import { readPage } from "./reader";
 import { layOut, splitIngredients } from "./layout";
 
-const llm = { provider: "opencode" as const, model: "test/model", baseUrl: "", apiKey: "" };
+const MODEL = "test/model";
 beforeEach(() => {
   vi.clearAllMocks();
   bridge.replies = [];
@@ -83,7 +83,7 @@ const pie = (): Call[] => [
 
 test("sorts a recipe into its categories, and ends the job when the model's turn ends", async () => {
   model(pie());
-  const reading = await readPage(llm, PAGE, null, null);
+  const reading = await readPage(MODEL, PAGE, null, null);
   expect(reading?.recipe).toEqual({
     title: "Grandma's Cream Pie",
     description: "My grandmother made this every Sunday, and the crust is the best part.",
@@ -107,7 +107,7 @@ test("sorts a recipe into its categories, and ends the job when the model's turn
 
 test("shows each put's lines by number and first few words", async () => {
   model(pie());
-  await readPage(llm, PAGE, null, null);
+  await readPage(MODEL, PAGE, null, null);
   expect(bridge.replies[0].text).toBe("Saved. Name: Grandma's Cream Pie. Serves: Serves 8. Prep: -. Cook: -. Total: -.");
   expect(bridge.replies[1].text).toBe(
     "ingredients now has lines 3–5, 8–10:\nline 3: ### Pie Crust (a heading)\nline 4: - 4 cups flour\nline 5: - 2 tsp salt\n" +
@@ -122,7 +122,7 @@ test("checks one category at a time in full", async () => {
     ["check_category", { category: "ingredients" }],
     ["check_category", { category: "description" }],
   ]);
-  await readPage(llm, PAGE, null, null);
+  await readPage(MODEL, PAGE, null, null);
   expect(bridge.replies.slice(4, 6).map((r) => r.text)).toEqual([
     "In ingredients:\nline 3: ### Pie Crust (a heading)\nline 4: - 4 cups flour\nline 5: - 2 tsp salt\n" +
       "line 8: ### Filling (a heading)\nline 9: - 2 cups sugar\nline 10: - 3 cups milk",
@@ -137,7 +137,7 @@ test("shows the name's line in the category it was put in, though the recipe lea
     ["check_category", { category: "description" }],
     ...pie().slice(1, 3),
   ]);
-  const reading = await readPage(llm, PAGE, null, null);
+  const reading = await readPage(MODEL, PAGE, null, null);
   expect(bridge.replies[2].text).toBe(
     "In description:\nline 1: My grandmother made this every Sunday, and the crust is the best part.\nline 2: ## Grandma's Cream Pie (a heading)",
   );
@@ -154,7 +154,7 @@ test("replaces a category's lines, taking them out of any other but ingredients 
     ["set_category", { category: "steps", lines: "4-5" }],
     ["set_recipe_details", { name: "Cake" }],
   ]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   expect(bridge.replies[1].text).not.toContain("Taken out");
   expect(bridge.replies[2].text).toContain("No longer in ingredients: lines 4.");
   expect(bridge.replies[3].text).toContain("Taken out of steps: lines 6.");
@@ -169,7 +169,7 @@ test("keeps a step's ingredients in both, and lists them under it", async () => 
     ["set_category", { category: "ingredients", lines: "2-4" }],
     ["set_category", { category: "steps", lines: "2-5" }],
   ]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   expect(reading?.recipe.ingredients).toEqual([{ heading: "Sift together", items: ["2 cups flour", "1 tsp salt"] }]);
   expect(reading?.recipe.instructions).toEqual([{ heading: "", items: ["Sift together:\n2 cups flour\n1 tsp salt", "Add the eggs and bake."] }]);
 });
@@ -183,7 +183,7 @@ test("leaves out servings the page doesn't give and saves the rest, unless the m
     ["set_recipe_details", { servings: "4" }],
     ["set_category", { category: "ingredients", lines: "3" }],
   ]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   const notOnPage = (s: string) => `Servings weren't saved: page.md doesn't say it serves "${s}". Leave them out unless the page gives them.`;
   expect(bridge.replies.slice(0, 4).map((r) => r.text)).toEqual([
     `Saved. Name: Cake. Serves: -. Prep: -. Cook: 60 minutes. Total: -.\n\n${notOnPage("8-12")}`,
@@ -203,7 +203,7 @@ test("tells a model putting ingredients about the ones added from sentences, whi
     ["set_category", { category: "ingredients", lines: "2" }],
     ["set_category", { category: "steps", lines: "3" }],
   ]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   const kept = "ingredients also keeps the ones added from inside sentences:\nline 3: 2 eggs";
   expect(bridge.replies[2].text).toBe(`ingredients now has lines 2:\nline 2: - 2 cups flour\n\n${kept}`);
   expect(bridge.replies[3].text).toBe(`Nothing changed. ingredients already has exactly lines 2.\n\n${kept}`);
@@ -217,7 +217,7 @@ test("points out a line ending in a colon right above put lines that's in no cat
     ["set_category", { category: "ingredients", lines: "3-4, 6" }],
     ["set_category", { category: "steps", lines: "2, 7" }],
   ]);
-  await readPage(llm, page, null, null);
+  await readPage(MODEL, page, null, null);
   expect(bridge.replies[1].text).toContain(`Line 2, right above line 3, isn't in any category: "Sift together:". If it heads the lines under it, it goes with them.`);
   expect(bridge.replies[1].text).not.toContain("Line 5");
   expect(bridge.replies[2].text).not.toContain("right above");
@@ -232,7 +232,7 @@ test("empties a category with none", async () => {
     ["set_category", { category: "notes", lines: "4" }],
     ["set_category", { category: "notes", lines: "none" }],
   ]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   expect(bridge.replies.slice(4).map((r) => r.text)).toEqual(["notes is empty now.\n\nNo longer in notes: lines 4."]);
   expect(reading).toMatchObject({ ingredientLines: [1], stepLines: [2], tipLines: [] });
 });
@@ -244,7 +244,7 @@ test("takes the lines however the model writes them", async () => {
     ["set_category", { category: "steps", lines: "8 - 9, 17–19 and 24" }],
     ["set_category", { category: "notes", lines: "lines 25 to 26; 28" }],
   ]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   expect(reading).toMatchObject({ stepLines: [7, 8, 16, 17, 18, 23], tipLines: [24, 25, 27] });
 });
 
@@ -256,7 +256,7 @@ test("sends back lines it can't read, a line page.md doesn't have, and a range g
     ["set_category", { category: "steps", lines: "11-6" }],
     ["set_category", { category: "recipe", lines: "6" }],
   ]);
-  await readPage(llm, PAGE, null, null);
+  await readPage(MODEL, PAGE, null, null);
   expect(bridge.replies.slice(1, 5).map((r) => r.text)).toEqual([
     `"the steps" isn't a list of line numbers. Give them like "8-9, 17-19, 24".`,
     "page.md has no line 20. Its lines are numbered 1 to 14.",
@@ -267,7 +267,7 @@ test("sends back lines it can't read, a line page.md doesn't have, and a range g
 
 test("tells a model that stops before the recipe is saved what's missing, once, in the same session", async () => {
   model(pie().slice(0, 1), pie().slice(1));
-  const reading = await readPage(llm, PAGE, null, null);
+  const reading = await readPage(MODEL, PAGE, null, null);
   expect(bridge.run).toHaveBeenCalledTimes(2);
   expect(bridge.run.mock.calls[0][0].session).toBeUndefined();
   const second = bridge.run.mock.calls[1][0];
@@ -279,7 +279,7 @@ test("tells a model that stops before the recipe is saved what's missing, once, 
 
 test("sorts lines before the name, and asks for a name a recipe lacks", async () => {
   model(pie().slice(1), pie().slice(0, 1));
-  const reading = await readPage(llm, PAGE, null, null);
+  const reading = await readPage(MODEL, PAGE, null, null);
   expect(bridge.run.mock.calls[1][0].message).toBe("The recipe isn't saved yet. It has no name yet. Carry on from where you stopped.");
   expect(reading?.recipe.title).toBe("Grandma's Cream Pie");
   expect(reading).toMatchObject({ ingredientLines: [3, 4, 8, 9], descriptionLines: [0] });
@@ -287,14 +287,14 @@ test("sorts lines before the name, and asks for a name a recipe lacks", async ()
 
 test("takes a model that saves nothing at its word that the page has no recipe", async () => {
   model([]);
-  expect(await readPage(llm, PAGE, null, null)).toBeNull();
+  expect(await readPage(MODEL, PAGE, null, null)).toBeNull();
   expect(bridge.run).toHaveBeenCalledTimes(1);
 });
 
 test("saves a name copied with a slip as the page writes it", async () => {
   const page = "### CARROT CAKE WITH CREAM CHEESE FROSTING\n- 1 cup flour\n1. Bake.";
   model([["set_recipe_details", { name: "CARROT CAKE WITH CREAM CHESTE FROSTING" }], ["set_category", { category: "ingredients", lines: "2" }]]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   expect(bridge.replies[0].text).toContain(`The page writes the name "CARROT CAKE WITH CREAM CHEESE FROSTING", so it's saved that way.`);
   expect(reading?.recipe.title).toBe("CARROT CAKE WITH CREAM CHEESE FROSTING");
 });
@@ -306,7 +306,7 @@ test("sends back a name the page doesn't have with the closest words, keeps it w
     ["set_recipe_details", { name: "Cream Pie" }],
     ...pie().slice(1),
   ]);
-  const reading = await readPage(llm, PAGE, "Cream Pie | Recipes", null);
+  const reading = await readPage(MODEL, PAGE, "Cream Pie | Recipes", null);
   expect(bridge.replies[0].text).toMatch(/^page\.md doesn't have "Nana's Pie" in it, and it isn't the page title\. The closest words on the page are:\nline 2: /);
   expect(bridge.replies[1].text).toContain("Name: Nana's Pie.");
   expect(reading?.recipe.title).toBe("Cream Pie");
@@ -315,7 +315,7 @@ test("sends back a name the page doesn't have with the closest words, keeps it w
 test("notes a recipe name that only appears as a link", async () => {
   const page = "Sugar Cookies\n- 2 cups flour\n1. Mix and bake.\nSource: Soft Sugar Cookies";
   model([["set_recipe_details", { name: "Soft Sugar Cookies" }], ["set_recipe_details", { name: "Sugar Cookies" }], ["set_category", { category: "steps", lines: "3" }]]);
-  const reading = await readPage(llm, page, null, null, { links: [[], [], [], ["Soft Sugar Cookies"]] });
+  const reading = await readPage(MODEL, page, null, null, { links: [[], [], [], ["Soft Sugar Cookies"]] });
   expect(bridge.replies[0].text).toContain(`"Soft Sugar Cookies" only appears on the page as a link to another page.`);
   expect(bridge.replies[1].text).not.toContain("only appears");
   expect(reading?.recipe.title).toBe("Sugar Cookies");
@@ -328,7 +328,7 @@ test("leaves yields and links out of the parts, and the recipe's name out of eve
     ["set_category", { category: "steps", lines: "4-6" }],
     ["set_recipe_details", { name: "Pancakes" }],
   ]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   expect(bridge.replies[0].text).toBe(
     "ingredients now has lines 1–2:\nline 1: Pancakes\nline 2: - 1 cup flour\n\nLeft out:\nline 3: Makes 8 pancakes (a yield, servings, or a link, so left out)",
   );
@@ -343,7 +343,7 @@ test("keeps a bold first step as a step, and a # heading as a heading", async ()
     ["set_category", { category: "steps", lines: "3-4" }],
     ["set_category", { category: "notes", lines: "5-7" }],
   ]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   expect(reading).toMatchObject({ stepLines: [2, 3], tipLines: [5, 6] });
   expect(reading?.recipe.tips).toEqual([{ heading: "Notes, tips, and variations", items: ["Use butter.", "Chill the dough."] }]);
 });
@@ -355,7 +355,7 @@ test("keeps a step that ends in a colon as a step", async () => {
     ["set_category", { category: "ingredients", lines: "2-3" }],
     ["set_category", { category: "steps", lines: "4-8" }],
   ]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   expect(reading).toMatchObject({ stepLines: [3, 4, 5, 6, 7] });
   expect(reading?.recipe.instructions).toEqual([{ heading: "", items: ["Sift together:", "flour and soda", "Place in a large bowl:", "the sifted flour", "Bake 1 hour."] }]);
 });
@@ -368,7 +368,7 @@ test("keeps a heading that only names the part as a heading, even first", async 
     ["set_category", { category: "steps", lines: "3-5" }],
     ["set_category", { category: "notes", lines: "6-7" }],
   ]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   expect(bridge.replies[2].text).toContain("line 3: **Preparation** (a heading)");
   expect(reading).toMatchObject({ stepLines: [3, 4], tipLines: [6] });
   expect(reading?.recipe.instructions).toEqual([{ heading: "", items: ["Chop the onion.", "Simmer."] }]);
@@ -383,7 +383,7 @@ test("keeps the description above the ingredients, whichever is put first", asyn
     ["set_category", { category: "description", lines: "2, 6" }],
     ["set_category", { category: "steps", lines: "5" }],
   ]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   expect(bridge.replies[2].text).toContain("Taken out of description, since they're below the ingredients now: lines 6.");
   expect(bridge.replies[3].text).toContain("Left out:\nline 6: It keeps a week. (below the ingredients, so not description)");
   expect(reading?.descriptionLines).toEqual([1]);
@@ -402,7 +402,7 @@ test("adds an ingredient named inside a sentence as its own words", async () => 
     ["set_category", { category: "steps", lines: "3" }],
     ["check_category", { category: "ingredients" }],
   ]);
-  const reading = await readPage(llm, page, null, null);
+  const reading = await readPage(MODEL, page, null, null);
   expect(bridge.replies.slice(2, 6).map((r) => r.text)).toEqual([
     "Added to ingredients, from line 3: 1 cup milk",
     "Added to ingredients, from line 3, as the page writes it: 2 eggs",
@@ -440,7 +440,7 @@ test("keeps the lines the reader left out near the recipe, for the cook to move 
     ["set_category", { category: "notes", lines: "6" }],
     ["set_category", { category: "description", lines: "2" }],
   ]);
-  const recipe = (await readPage(llm, page, null, null))!.recipe;
+  const recipe = (await readPage(MODEL, page, null, null))!.recipe;
   expect(recipe.description).toBe("These are soft and chewy, and they keep for days.");
   expect(recipe.instructions).toEqual([{ heading: "", items: ["Mix and bake."] }]);
   expect(recipe.tips).toEqual([{ heading: "Tip", items: ["They freeze well."] }]);

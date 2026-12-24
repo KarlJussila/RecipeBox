@@ -1,10 +1,10 @@
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Archive, Check, FolderOpen, Monitor, Moon, Palette, Puzzle, Sparkles, Sun } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
-import { api, applyAppearance, loadAppInfo, type AppInfo, type Appearance, type LlmSettings, type Settings } from "../lib/api";
-import { DEFAULT_OPENCODE_MODEL, effectiveLlm, llmConfigured, testConnection } from "../lib/llm";
-import { Button, cx, Dialog, Field, Input, Spinner, useToast } from "./ui";
+import { Archive, FolderOpen, Monitor, Moon, Palette, Puzzle, Sparkles, Sun } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { api, applyAppearance, loadAppInfo, type AiSettings, type AppInfo, type Appearance, type Settings } from "../lib/api";
+import { AiTab } from "./AiSettings";
+import { Button, cx, Dialog, isMac, useToast } from "./ui";
 
 export type SettingsTab = "ai" | "extension" | "appearance" | "backup";
 
@@ -26,155 +26,6 @@ function TabButton({ active, icon, children, onClick }: { active: boolean; icon:
   );
 }
 
-function Choice({ active, title, description, onClick }: { active: boolean; title: string; description: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={active}
-      onClick={onClick}
-      className={cx(
-        "flex flex-1 flex-col gap-1 rounded px-4 py-3.5 text-left transition-colors",
-        active ? "bg-leaf/8 ring-2 ring-leaf/75" : "ring-1 ring-umber/25 hover:bg-umber/5",
-      )}
-    >
-      <span className="text-[15px] font-semibold text-ink">{title}</span>
-      <span className="text-sm leading-snug text-ink-soft">{description}</span>
-    </button>
-  );
-}
-
-function OpencodeStatus() {
-  const [status, setStatus] = useState<{ path: string | null; version: string | null } | null>(null);
-  useEffect(() => {
-    void api.opencodeStatus().then(setStatus);
-  }, []);
-  if (!status) return <Spinner />;
-  if (status.path) {
-    return (
-      <p className="flex items-center gap-2 text-[15px] text-ink-soft">
-        <span className="size-2 rounded-full bg-leaf" />
-        Found opencode{status.version ? ` ${status.version}` : ""} at <code className="text-sm">{status.path}</code>
-      </p>
-    );
-  }
-  return (
-    <div className="rounded bg-butter/50 px-4 py-3 text-[15px] leading-relaxed text-ink">
-      opencode isn’t installed on this computer. Install it from{" "}
-      <code className="text-sm">opencode.ai</code> (in Terminal: <code className="text-sm">curl -fsSL https://opencode.ai/install | bash</code>),
-      then reopen Settings.
-    </div>
-  );
-}
-
-function AiTab({
-  settings,
-  onSave,
-  onAutoTag,
-}: {
-  settings: Settings;
-  onSave: (llm: LlmSettings) => Promise<void>;
-  onAutoTag: (on: boolean) => Promise<void>;
-}) {
-  const [llm, setLlm] = useState<LlmSettings>(effectiveLlm(settings.llm));
-  const [status, setStatus] = useState<{ state: "idle" | "testing" | "ok" | "error"; message?: string }>({ state: "idle" });
-  const set = (patch: Partial<LlmSettings>) => {
-    setLlm({ ...llm, ...patch });
-    setStatus({ state: "idle" });
-  };
-  const switchProvider = (provider: LlmSettings["provider"]) =>
-    set(provider === "opencode" ? { provider, model: DEFAULT_OPENCODE_MODEL } : { provider, model: "" });
-
-  const test = async () => {
-    setStatus({ state: "testing" });
-    try {
-      await testConnection(llm);
-      setStatus({ state: "ok" });
-      await onSave(llm);
-    } catch (e) {
-      setStatus({ state: "error", message: e instanceof Error ? e.message : String(e) });
-    }
-  };
-
-  return (
-    <div className="space-y-5">
-      <p className="text-[15px] leading-relaxed text-ink-soft">
-        An AI model sorts new recipes into tags and reads recipe pages that don’t include structured recipe details.
-        Small, free models are plenty.
-      </p>
-      <div role="radiogroup" aria-label="AI service" className="flex gap-3">
-        <Choice
-          active={llm.provider === "opencode"}
-          title="opencode"
-          description="Uses the opencode app on this computer and its free models."
-          onClick={() => switchProvider("opencode")}
-        />
-        <Choice
-          active={llm.provider === "api"}
-          title="Another service"
-          description="Any OpenAI-compatible API, used through opencode."
-          onClick={() => switchProvider("api")}
-        />
-      </div>
-
-      <OpencodeStatus />
-      {llm.provider === "opencode" ? (
-        <>
-          <Field label="Model" hint={`opencode’s name for the model. The default, ${DEFAULT_OPENCODE_MODEL}, is free.`}>
-            <Input value={llm.model} onChange={(e) => set({ model: e.target.value })} spellCheck={false} />
-          </Field>
-        </>
-      ) : (
-        <>
-          <Field label="API address">
-            <Input value={llm.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} placeholder="https://…/v1" spellCheck={false} />
-          </Field>
-          <Field label="API key">
-            <Input
-              type="password"
-              value={llm.apiKey}
-              onChange={(e) => set({ apiKey: e.target.value })}
-              placeholder="Leave empty if the service doesn’t need one"
-              spellCheck={false}
-            />
-          </Field>
-          <Field label="Model" hint="The model name exactly as the service lists it.">
-            <Input value={llm.model} onChange={(e) => set({ model: e.target.value })} spellCheck={false} />
-          </Field>
-        </>
-      )}
-
-      <div className="flex items-center gap-3">
-        <Button variant="primary" onClick={test} disabled={!llmConfigured(llm) || status.state === "testing"}>
-          {status.state === "testing" ? "Checking…" : "Check and save"}
-        </Button>
-        {status.state === "testing" && <Spinner />}
-        {status.state === "ok" && (
-          <span className="inline-flex items-center gap-1.5 text-[15px] font-semibold text-leaf">
-            <Check className="size-4" /> Working and saved
-          </span>
-        )}
-      </div>
-      {status.state === "error" && <p className="text-[15px] leading-snug text-tomato">{status.message}</p>}
-
-      <label className="flex cursor-pointer items-start gap-3 border-t border-line pt-5">
-        <input
-          type="checkbox"
-          checked={settings.autoTag !== false}
-          onChange={(e) => void onAutoTag(e.target.checked)}
-          className="mt-1 size-4 shrink-0 accent-leaf"
-        />
-        <span className="flex flex-col gap-1">
-          <span className="text-[15px] font-semibold text-ink">Tag new recipes automatically</span>
-          <span className="text-sm leading-snug text-ink-soft">
-            Turn this off to save recipes now and tag them later. Recipes saved meanwhile get their tags once it’s back on.
-          </span>
-        </span>
-      </label>
-    </div>
-  );
-}
-
 function ExtensionTab({ info }: { info: AppInfo }) {
   const steps: ReactNode[] = [
     <>
@@ -183,7 +34,15 @@ function ExtensionTab({ info }: { info: AppInfo }) {
     </>,
     <>Turn on <strong>Developer mode</strong> in the top-right corner.</>,
     <>
-      Click <strong>Load unpacked</strong> and choose the Recipe Box extension folder.
+      Click <strong>Copy folder location</strong> below, then <strong>Load unpacked</strong> in Chrome.{" "}
+      {isMac ? (
+        <>
+          In the window that opens, press <kbd>⌘</kbd> <kbd>Shift</kbd> <kbd>G</kbd>, paste, press Return, and click{" "}
+          <strong>Select</strong>.
+        </>
+      ) : (
+        <>Choose the folder at that location.</>
+      )}
     </>,
     <>Click the puzzle-piece icon in Chrome’s toolbar and pin <strong>Recipe Box</strong> so its button is always visible.</>,
   ];
@@ -335,33 +194,23 @@ export function SettingsDialog({
     void loadAppInfo().then(setInfo);
   }, [open, initialTab]);
 
-  const saveLlm = async (llm: LlmSettings) => {
-    const next = { ...settings, llm };
-    await api.saveSettings(next);
+  // Checking a model takes a while, and other settings can be changed meanwhile, so a change is
+  // always made to the latest settings.
+  const latest = useRef(settings);
+  latest.current = settings;
+  const save = async (change: Partial<Settings>) => {
+    const next = { ...latest.current, ...change };
+    latest.current = next;
     setSettings(next);
     onSettingsSaved(next);
-  };
-
-  const saveAutoTag = async (autoTag: boolean) => {
-    const next = { ...settings, autoTag };
     await api.saveSettings(next);
-    setSettings(next);
-    onSettingsSaved(next);
-  };
-
-  const saveAppearance = async (appearance: Appearance) => {
-    applyAppearance(appearance);
-    const next = { ...settings, appearance };
-    await api.saveSettings(next);
-    setSettings(next);
-    onSettingsSaved(next);
   };
 
   return (
     <Dialog open={open} onClose={onClose} title="Settings" width="max-w-2xl">
       <div role="tablist" className="mb-6 flex gap-1 rounded bg-umber/8 p-1">
         <TabButton active={tab === "ai"} icon={<Sparkles className="size-4" />} onClick={() => setTab("ai")}>
-          AI service
+          AI
         </TabButton>
         <TabButton active={tab === "extension"} icon={<Puzzle className="size-4" />} onClick={() => setTab("extension")}>
           Chrome button
@@ -375,9 +224,17 @@ export function SettingsDialog({
       </div>
       {settings && info && (
         <>
-          {tab === "ai" && <AiTab settings={settings} onSave={saveLlm} onAutoTag={saveAutoTag} />}
+          {tab === "ai" && <AiTab ai={settings.ai} onSave={(change) => save({ ai: { ...latest.current?.ai, ...change } as AiSettings })} />}
           {tab === "extension" && <ExtensionTab info={info} />}
-          {tab === "appearance" && <AppearanceTab value={settings.appearance ?? "light"} onChange={saveAppearance} />}
+          {tab === "appearance" && (
+            <AppearanceTab
+              value={settings.appearance ?? "light"}
+              onChange={(appearance) => {
+                applyAppearance(appearance);
+                void save({ appearance });
+              }}
+            />
+          )}
           {tab === "backup" && <BackupTab info={info} onRestored={onRestored} />}
         </>
       )}

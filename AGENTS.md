@@ -1,6 +1,10 @@
 # Working in this repo
 
-- Nothing is deployed. Edit the schema in `db.rs` in place; no migrations, backfills, or `SCHEMA_VERSION` bumps.
+- Until 0.2.0 is installed on the first real user's Mac, edit the schema in `db.rs` in place; no migrations, backfills,
+  or `SCHEMA_VERSION` bumps. After that, every change to the schema or `settings.json` includes a step that converts
+  existing files, since the recipes there can't be thrown away.
+- To move to another opencode version, change it with its sizes and checksums in `install.rs`, then run
+  `cargo test -- --ignored`, which downloads it and tries the requests in `accounts.rs`. No model is called.
 - WebKitGTK on Linux can deadlock or flash when compositing layers come and go in the recipe grid. Keep
   `backdrop-filter`, `will-change`, and animated `transform` or `opacity` out of grid cards, or hold them still
   while scrolling.

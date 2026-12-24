@@ -116,7 +116,7 @@ const agentText = () =>
     .map((f) => [f, readFileSync(f, "utf8")]);
 
 async function opencodeRun(job: AiJob): Promise<JobEnd> {
-  const same = createHash("sha1").update(JSON.stringify([RUN, job.model, SAVE_AS ?? job.service?.baseUrl, job.agent, agentText(), job.message, job.files])).digest("hex");
+  const same = createHash("sha1").update(JSON.stringify([RUN, job.model, SAVE_AS ?? (SERVICE === "none" ? undefined : SERVICE), job.agent, agentText(), job.message, job.files])).digest("hex");
   const n = (asked.get(same) ?? 0) + 1;
   asked.set(same, n);
   const key = n === 1 ? same : `${same}#${n}`;
@@ -139,7 +139,7 @@ async function opencodeRun(job: AiJob): Promise<JobEnd> {
   const log = join(OUT, "logs", RUN);
   mkdirSync(log, { recursive: true });
   const page = currentPage;
-  const session = await runOpencode(job, async (call) => {
+  const session = await runOpencode(job, SERVICE, async (call) => {
     calls.push(call);
     const reply = await dispatch(job, call);
     if (!reply.endJob && !reply.text.startsWith("Got it.")) pushback.push({ page: currentPage, tool: call.name, text: reply.text });
@@ -257,9 +257,6 @@ describe.runIf(process.env.RB_EVAL)("reading labeled pages", () => {
     const pages = labeledPages();
     const picked = (process.env.RB_PAGES ?? "").split(/\s+/).filter(Boolean);
     const names = picked.length > 0 ? picked : [...pages.keys()];
-    const llm = SERVICE === "none"
-      ? { provider: "opencode" as const, baseUrl: "", apiKey: "", model: MODEL }
-      : { provider: "api" as const, baseUrl: SERVICE, apiKey: "", model: MODEL };
     const report: string[] = [];
     const totals = { pages: 0, wrong: 0, title: 0, ingredients: 0, steps: 0, description: 0 };
     const say = (line: string) => { report.push(line); console.log(line); };
@@ -275,7 +272,7 @@ describe.runIf(process.env.RB_EVAL)("reading labeled pages", () => {
       let reading;
       try {
         const readable = readablePage(doc);
-        reading = await readPage(llm, readable.text, draft.title || null, draft.sourceUrl, { links: readable.links });
+        reading = await readPage(MODEL, readable.text, draft.title || null, draft.sourceUrl, { links: readable.links });
       } catch (err) {
         if (!OFFLINE || String(err).indexOf("not saved") < 0) throw err;
         say(`${name.padEnd(22)} ${String(err).replace(/^Error: /, "")}`);

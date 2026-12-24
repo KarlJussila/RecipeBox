@@ -50,6 +50,13 @@ pub struct Tag {
     pub category: Option<String>,
 }
 
+/// How many recipes are waiting for tags, saved before and after some time.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Untagged {
+    pub older: u32,
+    pub newer: u32,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct RecipeSummary {
@@ -395,10 +402,26 @@ impl Db {
         Ok(image)
     }
 
-    pub fn next_untagged(&self) -> Result<Option<String>> {
+    /// The recipe most recently saved, from those waiting for tags and saved at `since` or later.
+    pub fn next_untagged(&self, since: &str) -> Result<Option<String>> {
         self.conn
-            .query_row("SELECT id FROM recipes WHERE needs_tags ORDER BY created_at DESC LIMIT 1", [], |r| r.get(0))
+            .query_row(
+                "SELECT id FROM recipes WHERE needs_tags AND created_at >= ?1 ORDER BY created_at DESC LIMIT 1",
+                [since],
+                |r| r.get(0),
+            )
             .optional()
+            .map_err(err)
+    }
+
+    pub fn count_untagged(&self, since: &str) -> Result<Untagged> {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FILTER (WHERE created_at < ?1), COUNT(*) FILTER (WHERE created_at >= ?1)
+                 FROM recipes WHERE needs_tags",
+                [since],
+                |r| Ok(Untagged { older: r.get(0)?, newer: r.get(1)? }),
+            )
             .map_err(err)
     }
 
@@ -706,6 +729,28 @@ mod tests {
             tags: tags.iter().map(|t| t.to_string()).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn untagged_recipes_by_when_they_were_saved() {
+        let mut db = temp_db();
+        for (title, saved) in [("Old", "2026-01-01T00:00:00Z"), ("New", "2026-03-01T00:00:00Z"), ("Newest", "2026-03-02T00:00:00Z")] {
+            let mut r = Recipe { needs_tags: true, ..recipe(title, &[]) };
+            db.save(&mut r).unwrap();
+            db.conn.execute("UPDATE recipes SET created_at = ?2 WHERE id = ?1", params![r.id, saved]).unwrap();
+        }
+        let since = "2026-02-01T00:00:00Z";
+        let title = |db: &Db, since: &str| db.next_untagged(since).unwrap().map(|id| db.get(&id).unwrap().unwrap().title);
+        assert_eq!(db.count_untagged(since).unwrap(), Untagged { older: 1, newer: 2 });
+        for expected in ["Newest", "New"] {
+            assert_eq!(title(&db, since).as_deref(), Some(expected));
+            let id = db.next_untagged(since).unwrap().unwrap();
+            db.set_tags(&id, &[], &HashMap::new()).unwrap();
+        }
+        assert_eq!(title(&db, since), None);
+        // An empty time takes them all.
+        assert_eq!(title(&db, "").as_deref(), Some("Old"));
+        assert_eq!(db.count_untagged("").unwrap(), Untagged { older: 0, newer: 1 });
     }
 
     #[test]

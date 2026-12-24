@@ -15,7 +15,6 @@
 // The model reads its instructions from .opencode/agent/recipebox-reader.md, its tools
 // from .opencode/plugin/recipebox.ts, and the messages from .opencode/messages/reader.md.
 
-import type { LlmSettings } from "./api";
 import { runJob, tool } from "./llm";
 import { reader as say } from "./messages";
 import { PageLines, flat, type Match } from "./page-lines";
@@ -84,7 +83,7 @@ const numbers = (indexes: number[]) => {
 
 /** Reads the first recipe on a page, or returns null when the page has none. */
 export async function readPage(
-  llm: LlmSettings,
+  model: string,
   pageText: string,
   title: string | null,
   url: string | null,
@@ -382,13 +381,13 @@ export async function readPage(
     tool("check_category", checkCategory),
   ];
 
-  const { session } = await runJob(llm, "recipebox-reader", say("start", { about }).trim(), tools, { files: { "page.md": file } });
+  const { session } = await runJob(model, "recipebox-reader", say("start", { about }).trim(), tools, { files: { "page.md": file } });
   // A model sometimes stops before it's done; it's told what's missing once, in the same session.
   // One that saved nothing found no recipe on the page.
   const lacking = missing();
   const nothing = !details.name && owner.size === 0 && quotes.length === 0;
   if (session && !nothing && lacking.length > 0) {
-    await runJob(llm, "recipebox-reader", say("not finished", { missing: lacking.join(" ") }), tools, { files: { "page.md": file }, session });
+    await runJob(model, "recipebox-reader", say("not finished", { missing: lacking.join(" ") }), tools, { files: { "page.md": file }, session });
   }
   if (!details.name) return null;
 
@@ -414,12 +413,12 @@ export async function readPage(
 
 /** Reads a recipe from a page's text, or returns null when the page has none. */
 export async function extractRecipe(
-  llm: LlmSettings,
+  model: string,
   page: ReadablePage,
   title: string | null,
   url: string | null,
 ): Promise<PageRecipe | null> {
-  const reading = await readPage(llm, page.text, title, url, { links: page.links });
+  const reading = await readPage(model, page.text, title, url, { links: page.links });
   if (!reading || (reading.recipe.ingredients.length === 0 && reading.recipe.instructions.length === 0)) return null;
   return reading.recipe;
 }

@@ -1,31 +1,22 @@
-// The AI service: picks tags, and runs the jobs that read recipes from pages
-// without structured data (see reader.ts).
+// The AI: picks tags, and runs the jobs that read recipes from pages without structured
+// data (see reader.ts). It's off until someone turns it on in Settings.
 //
-// Every job runs through opencode (see src-tauri/src/opencode.rs), with either
-// opencode's own models (OpenCode Zen's free ones by default) or an
-// OpenAI-compatible service that Recipe Box adds to opencode as a provider.
+// Every job runs through opencode (see src-tauri/src/opencode.rs), with the model and
+// account chosen in Settings.
 // What the model reads is in .opencode: the agents' instructions, the tools in its
 // plugin, and the questions and replies in messages. The model hands back its
 // result through those tools, and the app answers each call here: it checks the
 // result and explains any problem so the model can correct itself.
 
 import { listen } from "@tauri-apps/api/event";
-import { api, type JobEnd, type LlmSettings, type ToolCall, type ToolResult } from "./api";
+import { api, type AiSettings, type JobEnd, type ToolCall, type ToolResult } from "./api";
 import { AI_CATEGORY_NAMES, TIME_TAG, type Tag } from "./tags";
 import { bucketItems, bucketSections } from "./buckets";
 import { tagger as say } from "./messages";
 
-export const DEFAULT_OPENCODE_MODEL = "opencode/mimo-v2.6-flash-free";
-export const DEFAULT_LLM: LlmSettings = { provider: "opencode", baseUrl: "", apiKey: "", model: DEFAULT_OPENCODE_MODEL };
-
-/** Saved settings, or the opencode default when nothing has been set up. */
-export function effectiveLlm(llm: LlmSettings | undefined): LlmSettings {
-  return llm ? { ...DEFAULT_LLM, ...llm } : DEFAULT_LLM;
-}
-
-export function llmConfigured(llm: LlmSettings | undefined): llm is LlmSettings {
-  if (!llm?.model.trim()) return false;
-  return llm.provider === "opencode" || Boolean(llm.baseUrl.trim());
+/** The model to use, or null when AI is off or no model has been chosen. */
+export function activeModel(ai: AiSettings | undefined): string | null {
+  return ai?.on && ai.model ? ai.model : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -67,7 +58,7 @@ async function answer(tool: Tool | undefined, args: unknown): Promise<ToolResult
  * and its session, which are empty when a tool's answer ended the job.
  */
 export async function runJob(
-  llm: LlmSettings,
+  model: string,
   agent: string,
   message: string,
   tools: Tool[],
@@ -84,8 +75,7 @@ export async function runJob(
   try {
     return await api.opencodeRun({
       id,
-      model: llm.model.trim(),
-      service: llm.provider === "api" ? { baseUrl: llm.baseUrl.trim(), apiKey: llm.apiKey.trim() } : null,
+      model,
       agent,
       message,
       files,
@@ -113,7 +103,7 @@ export interface SuggestedTag {
   category: string;
 }
 
-export async function suggestTags(llm: LlmSettings, recipe: TaggableRecipe, collectionTags: Tag[]): Promise<SuggestedTag[]> {
+export async function suggestTags(model: string, recipe: TaggableRecipe, collectionTags: Tag[]): Promise<SuggestedTag[]> {
   // The model chooses only from the collection's tags in the AI's categories.
   // Occasion and uncategorized tags are the cook's alone.
   const offered = new Map(
@@ -135,7 +125,7 @@ export async function suggestTags(llm: LlmSettings, recipe: TaggableRecipe, coll
   ];
 
   try {
-    await runJob(llm, "recipebox-tagger", tagMessage(recipe, [...offered.values()]), tools);
+    await runJob(model, "recipebox-tagger", tagMessage(recipe, [...offered.values()]), tools);
   } catch (e) {
     // A failure after the tags were saved, such as in the closing reply, doesn't matter.
     if (!chosen) throw e;
@@ -159,8 +149,8 @@ function tagMessage(recipe: TaggableRecipe, tags: SuggestedTag[]): string {
   return lines.join("\n");
 }
 
-/** Tags a tiny made-up recipe, without saving anything, to check the settings work. */
-export async function testConnection(llm: LlmSettings): Promise<void> {
+/** Tags a tiny made-up recipe, without saving anything, to check that a model works. */
+export async function testModel(model: string): Promise<void> {
   const recipe = { title: "Grilled Cheese", description: "", ingredients: "bread\ncheddar\nbutter", instructions: "", keywords: [] };
-  await suggestTags(llm, recipe, await api.allTags());
+  await suggestTags(model, recipe, await api.allTags());
 }

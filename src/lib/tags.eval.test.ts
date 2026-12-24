@@ -54,7 +54,7 @@ let eventLog = "";
 
 /** As run() in opencode.rs, with tools.rs's side done by the bridge. */
 async function opencodeRun(job: AiJob): Promise<JobEnd> {
-  const session = await runOpencode(job, (call) => new Promise((reply) => {
+  const session = await runOpencode(job, SERVICE!, (call) => new Promise((reply) => {
     const id = crypto.randomUUID();
     bridge.waiting.set(id, (result) => {
       appendFileSync(eventLog, JSON.stringify({ type: "recipebox-reply", call, reply: result }) + "\n");
@@ -70,9 +70,6 @@ describe.runIf(process.env.RB_EVAL)("tagging recipes", () => {
     if (!SERVICE) throw new Error("Set RB_SERVICE");
     const db = new DatabaseSync(join(homedir(), ".local/share/com.jussila.recipebox/recipes.db"), { readOnly: true });
     const tags = db.prepare("SELECT name, category FROM tags").all() as { name: string; category: string | null }[];
-    const llm = SERVICE === "none"
-      ? { provider: "opencode" as const, baseUrl: "", apiKey: "", model: MODEL }
-      : { provider: "api" as const, baseUrl: SERVICE, apiKey: "", model: MODEL };
     mkdirSync(OUT, { recursive: true });
     const report: string[] = [];
     for (const [i, title] of RECIPES.entries()) {
@@ -85,7 +82,7 @@ describe.runIf(process.env.RB_EVAL)("tagging recipes", () => {
       const started = Date.now();
       let line: string;
       try {
-        const chosen = await suggestTags(llm, { ...row, keywords: JSON.parse(row.keywords) }, tags);
+        const chosen = await suggestTags(MODEL, { ...row, keywords: JSON.parse(row.keywords) }, tags);
         line = `${title}: ${chosen.map((t) => t.name).join(", ")}`;
       } catch (e) {
         line = `${title}: failed: ${e instanceof Error ? e.message : String(e)}`;
