@@ -84,7 +84,7 @@ const STARTER_TAGS: &[(&str, &[&str])] = &[
     (
         "Dish",
         &[
-            "Main Dish", "Side Dish", "Soup", "Stew", "Curry", "Salad", "Sandwich", "Casserole", "Breakfast", "Snack", "Dips",
+            "Main Dish", "Side Dish", "Soup", "Stew", "Curry", "Salad", "Sandwich", "Casserole", "Breakfast", "Snack", "Dips & Spreads",
             "Bread", "Muffins", "Sauce", "Drink", "Dessert", "Cake", "Cookies", "Bars", "Pie", "Tart", "Galette",
         ],
     ),
