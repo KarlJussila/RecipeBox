@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRightLeft, Carrot, ChevronRight, EyeOff, Heading, ListOrdered, Pencil, StickyNote, TextAlignStart, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, Carrot, ChevronRight, EyeOff, Heading, ListIndentIncrease, ListOrdered, Pencil, StickyNote, TextAlignStart, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cx } from "./ui";
@@ -21,16 +21,18 @@ const PAD = 10;
 const EASE = "ease-[cubic-bezier(0.2,0.8,0.3,1)]";
 
 /**
- * A small toolbar floating under an item of the recipe: move it, make it a heading,
- * edit it, or delete it. "Move to" turns the toolbar into the list of places it can go.
+ * A small toolbar floating under an item of the recipe: move it, make it a heading, list a
+ * step under the step above, edit it, or delete it. "Move to" turns the toolbar into the list of places it can go.
  */
 export function ItemMenu({
   anchor,
   x,
   bucket,
   heading,
+  listed,
   onMove,
   onToggleHeading,
+  onToggleListed,
   onEdit,
   onDelete,
   onClose,
@@ -41,8 +43,11 @@ export function ItemMenu({
   x: number;
   bucket: BucketName;
   heading: boolean;
+  /** Whether a step is listed under the step above; null when it can't be. */
+  listed: boolean | null;
   onMove: (to: Destination) => void;
   onToggleHeading: () => void;
+  onToggleListed: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onClose: () => void;
@@ -162,6 +167,11 @@ export function ItemMenu({
             {bucket !== "unused" && (
               <Tool label={heading ? "Make it a line again" : "Make it a heading"} pressed={heading} onClick={onToggleHeading}>
                 <Heading className="size-[18px]" />
+              </Tool>
+            )}
+            {bucket === "instructions" && listed !== null && (
+              <Tool label={listed ? "Make it a step again" : "List it under the step above"} pressed={listed} onClick={onToggleListed}>
+                <ListIndentIncrease className="size-[18px]" />
               </Tool>
             )}
             <Tool label="Edit" onClick={onEdit}>

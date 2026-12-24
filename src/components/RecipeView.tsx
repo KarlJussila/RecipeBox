@@ -121,6 +121,25 @@ function IngredientsSheet({ sections, servings, checked }: { sections: Section[]
   );
 }
 
+/** A step, with any list under it, like what "Sift together:" sifts, set like the ingredients. */
+function StepText({ step }: { step: string }) {
+  const [text, ...list] = step.split("\n");
+  return (
+    <span className="selectable pt-1 text-[18px] leading-[1.65] text-ink print:pt-0.5 print:text-[11pt] print:leading-normal">
+      {text}
+      {list.length > 0 && (
+        <span className="mt-2.5 mb-1 block space-y-1.5 border-l-2 border-leaf/25 pl-4 text-[17px] leading-snug text-ink-soft print:mt-1 print:space-y-0.5 print:border-black/20 print:pl-3 print:text-[11pt]">
+          {list.map((line, i) => (
+            <span key={i} className="block">
+              <IngredientText line={line} />
+            </span>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function StepHeading({ children }: { children: string }) {
   return <h3 className="mb-3 font-serif text-[22px] leading-snug font-semibold tracking-tight text-ink">{children}</h3>;
 }
@@ -170,7 +189,7 @@ function Steps({ sections, current, onSelect }: { sections: Section[]; current: 
                       {numbered && (
                         <span className="font-serif text-[40px] leading-[0.9] font-medium text-leaf italic tabular-nums print:text-[22pt]">{i + 1}</span>
                       )}
-                      <span className="selectable pt-1 text-[18px] leading-[1.65] text-ink print:pt-0.5 print:text-[11pt] print:leading-normal">{step}</span>
+                      <StepText step={step} />
                     </button>
                   </li>
                 );
@@ -344,7 +363,7 @@ export function RecipeView({
   ].filter((s): s is { label: string; value: string } => Boolean(s));
   const kitchen = [recipe.sourceName, recipe.author && (recipe.sourceName ? `by ${recipe.author}` : recipe.author)].filter(Boolean).join(", ");
   const ingredients = bucketSections(recipe.ingredients);
-  const steps = bucketSections(recipe.instructions);
+  const steps = bucketSections(recipe.instructions, true);
   const hasSteps = steps.length > 0;
 
   // `relative` keeps the ingredients' visually hidden checkboxes positioned inside this

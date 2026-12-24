@@ -12,7 +12,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { api, type JobEnd, type LlmSettings, type ToolCall, type ToolResult } from "./api";
 import { AI_CATEGORY_NAMES, TIME_TAG, type Tag } from "./tags";
-import { bucketItems } from "./buckets";
+import { bucketItems, bucketSections } from "./buckets";
 import { tagger as say } from "./messages";
 
 export const DEFAULT_OPENCODE_MODEL = "opencode/mimo-v2.6-flash-free";
@@ -149,8 +149,8 @@ function tagMessage(recipe: TaggableRecipe, tags: SuggestedTag[]): string {
   if (recipe.description) lines.push("", recipe.description);
   if (recipe.keywords.length > 0) lines.push("", `Website keywords: ${recipe.keywords.join(", ")}`);
   lines.push("", "Ingredients:", ...bucketItems(recipe.ingredients).flatMap((i) => (i.heading ? [] : [`- ${i.text}`])));
-  const steps = bucketItems(recipe.instructions).flatMap((i) => (i.heading ? [] : [i.text]));
-  if (steps.length > 0) lines.push("", "Steps:", ...steps.map((step, i) => `${i + 1}. ${step}`));
+  const steps = bucketSections(recipe.instructions, true).flatMap((s) => s.items);
+  if (steps.length > 0) lines.push("", "Steps:", ...steps.map((step, i) => `${i + 1}. ${step.replaceAll("\n", "\n   - ")}`));
   lines.push("", "Tags you can use:");
   for (const category of AI_CATEGORY_NAMES) {
     const names = tags.filter((t) => t.category === category).map((t) => t.name);

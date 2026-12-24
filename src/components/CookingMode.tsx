@@ -33,11 +33,13 @@ export function CookingMode({
   onClose: () => void;
 }) {
   // Each heading's steps are a part, numbered on their own, like on the page.
-  const parts = bucketSections(recipe.instructions).filter((s) => s.items.length > 0);
+  const parts = bucketSections(recipe.instructions, true).filter((s) => s.items.length > 0);
   const steps = parts.flatMap((s) => s.items.map((text, i) => ({ heading: s.heading, text, number: i + 1, of: s.items.length })));
   const sectioned = parts.length > 1;
   const index = Math.max(0, Math.min(wanted, steps.length - 1));
   const step = steps[index];
+  // A step's list, like what "Sift together:" sifts, goes under it like the ingredients.
+  const [text, ...list] = step?.text.split("\n") ?? [];
   const last = index === steps.length - 1;
 
   useEffect(() => {
@@ -146,7 +148,16 @@ export function CookingMode({
                 Step {step.number} <span className="text-ink-faint">of {step.of}</span>
               </p>
             )}
-            <p className={cx("selectable font-serif text-ink", steps.length > 1 && "mt-6", stepSize(step.text))}>{step.text}</p>
+            <p className={cx("selectable font-serif text-ink", steps.length > 1 && "mt-6", stepSize(step.text))}>{text}</p>
+            {list.length > 0 && (
+              <ul className="selectable mt-6 space-y-2 border-l-2 border-leaf/25 pl-6 text-[clamp(1.2rem,1.8vw,1.6rem)] leading-snug text-ink-soft">
+                {list.map((line, i) => (
+                  <li key={i}>
+                    <IngredientText line={line} />
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
 

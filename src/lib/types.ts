@@ -1,4 +1,7 @@
-/** A titled group of ingredient lines or instruction steps, as a page gives them. Heading may be empty. */
+/**
+ * A titled group of ingredient lines or instruction steps, as a page gives them. Heading may be empty.
+ * A step with a list under it, like "Sift together:" and what to sift, has the list on lines after its first.
+ */
 export interface Section {
   heading: string;
   items: string[];

@@ -59,6 +59,29 @@ export function splitIngredients(line: string): string[] {
   return pieces.map((p) => p.join(" "));
 }
 
+/**
+ * Steps with their lists: a step ending in a colon, like "Sift together:", takes the lines right
+ * after it that are ingredients, or steps that start with an amount, each on a line of its own.
+ * `ingredients` are the ingredient lines that aren't steps, which go in no step otherwise.
+ */
+function withLists(steps: { index: number; text: string }[], ingredients: { index: number; text: string }[], isIngredient: (index: number) => boolean) {
+  const out: { index: number; text: string }[] = [];
+  let last = -2;
+  for (const line of [...steps.map((s) => ({ ...s, step: true })), ...ingredients.map((i) => ({ ...i, step: false }))].sort((a, b) => a.index - b.index)) {
+    const lead = out.at(-1);
+    const listed =
+      lead !== undefined &&
+      line.index === last + 1 &&
+      lead.text.split("\n")[0].endsWith(":") &&
+      (isIngredient(line.index) || AMOUNT.test(line.text.split(/\s+/)[0]));
+    if (listed) lead.text += `\n${line.text}`;
+    else if (line.step) out.push({ index: line.index, text: line.text });
+    else continue;
+    last = line.index;
+  }
+  return out;
+}
+
 export function layOut(page: PageLines): PageLayout {
   const { lines, titleLine } = page;
   const items = (indexes: number[]) => [...indexes].sort((a, b) => a - b).map((i) => ({ index: i, text: clean(lines[i]) }));
@@ -73,7 +96,12 @@ export function layOut(page: PageLines): PageLayout {
   const interleaved = page.ingredientLines.some((i) => i > firstStep);
   const ingredientItems = items(page.ingredientLines).flatMap((item) => splitIngredients(item.text).map((text) => ({ index: item.index, text })));
   const ingredients = group(lines, [...ingredientItems, ...quotes], undefined, heading);
-  const steps = group(lines, items(page.stepLines), interleaved ? isIngredient : undefined, heading);
+  const steps = group(
+    lines,
+    withLists(items(page.stepLines), items(page.ingredientLines.filter((i) => !page.stepLines.includes(i))), isIngredient),
+    interleaved ? isIngredient : undefined,
+    heading,
+  );
   const notes = group(lines, items(page.tipLines), undefined, heading);
   // Trailing "Do ahead: ..." steps move to the notes. The headings are the ones the page has
   // between the lines, so a step ending in a colon, like "Sift together:", stays a step.

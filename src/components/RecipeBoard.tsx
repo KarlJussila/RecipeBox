@@ -37,19 +37,29 @@ let nextId = 0;
 const withIds = (items: Item[]): EditItem[] => items.map((item) => ({ ...item, id: `item-${nextId++}` }));
 /** Left-out lines are plain lines, never headings. */
 const plain = <T extends Item>(item: T): T => ({ ...item, heading: false });
-const into = <T extends Item>(bucket: BucketName, item: T): T => (bucket === "unused" ? plain(item) : item);
+/** Only a step has a list under it. */
+const into = <T extends Item>(bucket: BucketName, item: T): T =>
+  bucket === "unused" ? plain({ ...item, listed: false }) : bucket === "instructions" ? item : { ...item, listed: false };
+/** Whether the item at `k` is in the list under a step: marked so, with a step or another list line above it. */
+const underStep = (items: Item[], k: number) => !!items[k].listed && k > 0 && !items[k - 1].heading;
+/** The items that move with the one at `k`: a step's list goes with it. */
+const block = <T extends Item>(items: T[], k: number): T[] => {
+  let end = k;
+  if (!underStep(items, k)) while (end + 1 < items.length && underStep(items, end + 1)) end++;
+  return items.slice(k, end + 1);
+};
 
 export function toBuckets(recipe: Pick<Recipe, BucketName>): Buckets {
   return {
     ingredients: withIds(bucketItems(recipe.ingredients)),
-    instructions: withIds(bucketItems(recipe.instructions)),
+    instructions: withIds(bucketItems(recipe.instructions, true)),
     tips: withIds(bucketItems(recipe.tips)),
     unused: withIds(bucketItems(recipe.unused)).map(plain),
   };
 }
 
 export function fromBuckets(buckets: Buckets): Pick<Recipe, BucketName> {
-  const text = (items: EditItem[]) => itemsToBucket(items.map(({ text, heading }) => ({ text, heading })));
+  const text = (items: EditItem[]) => itemsToBucket(items.map(({ text, heading, listed }) => ({ text, heading, listed })));
   return { ingredients: text(buckets.ingredients), instructions: text(buckets.instructions), tips: text(buckets.tips), unused: text(buckets.unused) };
 }
 
@@ -101,7 +111,8 @@ export function RecipeBoard({
 }) {
   const [menu, setMenu] = useState<{ id: string; x: number } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const [dragging, setDragging] = useState<{ item: EditItem; bucket: BucketName; number: number | null } | null>(null);
+  /** The item being dragged, and the list under it when it's a step, which goes with it. */
+  const [dragging, setDragging] = useState<{ item: EditItem; bucket: BucketName; number: number | null; list: EditItem[] } | null>(null);
   /** Whether the left-out lines were showing when a drag began, so they stay while it lasts. */
   const [trayAtStart, setTrayAtStart] = useState(false);
   /** The buckets as they were when a drag started, to put back if it's cancelled. */
@@ -128,15 +139,15 @@ export function RecipeBoard({
 
   const dragStart = ({ active }: DragStartEvent) => {
     const bucket = bucketOf(String(active.id))!;
-    const item = buckets[bucket].find((i) => i.id === active.id)!;
-    const number =
-      bucket === "instructions" && !item.heading
-        ? buckets.instructions.slice(0, buckets.instructions.indexOf(item) + 1).filter((i) => !i.heading).length
-        : null;
+    const items = buckets[bucket];
+    const at = items.findIndex((i) => i.id === active.id);
+    const item = items[at];
+    const steps = bucket === "instructions";
+    const number = steps && !item.heading && !underStep(items, at) ? stepNumbers(items)[at] : null;
     before.current = buckets;
     setTrayAtStart(buckets.unused.length > 0);
     setMenu(null);
-    setDragging({ item, bucket, number });
+    setDragging({ item, bucket, number, list: steps ? block(items, at).slice(1) : [] });
   };
   // Over another list, the item moves into it at once, so that list makes room for it.
   const dragOver = ({ active, over }: DragOverEvent) => {
@@ -156,9 +167,20 @@ export function RecipeBoard({
     setTimeout(() => (justDropped.current = false));
     const name = over && bucketOf(String(active.id));
     if (!over || !name || bucketOf(String(over.id)) !== name) return;
-    const from = buckets[name].findIndex((i) => i.id === active.id);
-    const to = buckets[name].findIndex((i) => i.id === over.id);
-    if (to >= 0 && from !== to) onChange({ ...buckets, [name]: arrayMove(buckets[name], from, to) });
+    const items = buckets[name];
+    const from = items.findIndex((i) => i.id === active.id);
+    const to = items.findIndex((i) => i.id === over.id);
+    if (to < 0 || from === to) return;
+    if (name !== "instructions" || underStep(items, from)) return onChange({ ...buckets, [name]: arrayMove(items, from, to) });
+    // A step takes its list with it, and lands between other steps and their lists, never inside one.
+    const moving = block(items, from);
+    if (moving.some((i) => i.id === over.id)) return;
+    let at = to;
+    if (to > from) while (at + 1 < items.length && underStep(items, at + 1)) at++;
+    else while (underStep(items, at)) at--;
+    if (to > from) at++;
+    const rest = (part: EditItem[]) => part.filter((i) => !moving.includes(i));
+    onChange({ ...buckets, [name]: [...rest(items.slice(0, at)), ...moving, ...rest(items.slice(at))] });
   };
   const dragCancel = () => {
     setDragging(null);
@@ -172,6 +194,7 @@ export function RecipeBoard({
       menuFor={menu?.id ?? null}
       editing={editing}
       dragging={dragging !== null}
+      carried={dragging?.list ?? []}
       onOpen={(id, x) => {
         if (justDropped.current) return;
         setMenu(menu?.id === id ? null : { id, x });
@@ -259,6 +282,11 @@ export function RecipeBoard({
         {dragging && (
           <div className={cx(LOOK[dragging.bucket].row, "card-stock mx-0 rotate-[0.8deg] cursor-grabbing shadow-card-lift")}>
             <RowContent item={dragging.item} bucket={dragging.bucket} number={dragging.number} />
+            {dragging.list.map((item) => (
+              <div key={item.id} className="pt-2">
+                <RowContent item={item} bucket={dragging.bucket} number={null} listed />
+              </div>
+            ))}
           </div>
         )}
       </DragOverlay>
@@ -270,8 +298,10 @@ export function RecipeBoard({
           x={menu.x}
           bucket={bucketOf(open.id)!}
           heading={open.heading}
+          listed={listedState(buckets, open.id)}
           onMove={(to) => moveTo(open, to)}
-          onToggleHeading={() => change(open.id, { heading: !open.heading })}
+          onToggleHeading={() => change(open.id, { heading: !open.heading, listed: false })}
+          onToggleListed={() => change(open.id, { listed: !listedState(buckets, open.id) })}
           onEdit={() => {
             setEditing(open.id);
             setMenu(null);
@@ -287,12 +317,27 @@ export function RecipeBoard({
   );
 }
 
+/** Each step's number, counted through the whole list; null for headings and the lines in a step's list. */
+function stepNumbers(items: Item[]): (number | null)[] {
+  let n = 0;
+  return items.map((item, k) => (item.heading || underStep(items, k) ? null : ++n));
+}
+
+/** Whether a step is in the list under the step above it; null when there's no step above to list it under. */
+function listedState(buckets: Buckets, id: string): boolean | null {
+  const items = buckets.instructions;
+  const k = items.findIndex((i) => i.id === id);
+  if (k <= 0 || items[k].heading || items[k - 1].heading) return null;
+  return underStep(items, k);
+}
+
 function BucketList({
   name,
   items,
   menuFor,
   editing,
   dragging,
+  carried,
   onOpen,
   onEdited,
   onAdd,
@@ -302,32 +347,34 @@ function BucketList({
   menuFor: string | null;
   editing: string | null;
   dragging: boolean;
+  /** The list lines going with the step being dragged. */
+  carried: EditItem[];
   onOpen: (id: string, x: number) => void;
   onEdited: (id: string, text: string | null) => void;
   onAdd: (text: string) => void;
 }) {
   // The whole list takes drops, so an empty one can be filled.
   const { setNodeRef, isOver } = useDroppable({ id: name });
-  let number = 0;
+  const steps = name === "instructions";
+  const numbers = stepNumbers(items);
   return (
     <SortableContext id={name} items={items.map((item) => item.id)} strategy={verticalListSortingStrategy}>
       <div ref={setNodeRef}>
         <ul className={cx(name === "ingredients" && "divide-y divide-leaf/12", name === "instructions" && "space-y-1")}>
-          {items.map((item) => {
-            if (!item.heading) number += 1;
-            return (
-              <Row
-                key={item.id}
-                item={item}
-                bucket={name}
-                number={name === "instructions" && !item.heading ? number : null}
-                open={menuFor === item.id}
-                editing={editing === item.id}
-                onOpen={(x) => onOpen(item.id, x)}
-                onEdited={(text) => onEdited(item.id, text)}
-              />
-            );
-          })}
+          {items.map((item, k) => (
+            <Row
+              key={item.id}
+              item={item}
+              bucket={name}
+              number={steps ? numbers[k] : null}
+              listed={steps && underStep(items, k)}
+              carried={carried.includes(item)}
+              open={menuFor === item.id}
+              editing={editing === item.id}
+              onOpen={(x) => onOpen(item.id, x)}
+              onEdited={(text) => onEdited(item.id, text)}
+            />
+          ))}
         </ul>
         {items.length === 0 && dragging && (
           <p
@@ -345,13 +392,16 @@ function BucketList({
   );
 }
 
-function RowContent({ item, bucket, number, children }: { item: EditItem; bucket: BucketName; number: number | null; children?: ReactNode }) {
+/** How a line in a step's list is set: under the step's text, past its number, like an ingredient. */
+const LISTED_TEXT = "ml-[3.25rem] border-l-2 border-leaf/25 pl-4 text-[17px] leading-snug text-ink-soft";
+
+function RowContent({ item, bucket, number, listed = false, children }: { item: EditItem; bucket: BucketName; number: number | null; listed?: boolean; children?: ReactNode }) {
   const look = LOOK[bucket];
   return (
     <div className="flex items-start gap-4">
       {number !== null && <span className="w-9 shrink-0 font-serif text-[40px] leading-[0.9] font-medium text-leaf italic tabular-nums">{number}</span>}
-      <div className={cx("min-w-0 flex-1", item.heading ? look.heading : look.text)}>
-        {children ?? (bucket === "ingredients" && !item.heading ? <IngredientText line={item.text} /> : item.text)}
+      <div className={cx("min-w-0 flex-1", item.heading ? look.heading : listed ? LISTED_TEXT : look.text)}>
+        {children ?? ((bucket === "ingredients" || listed) && !item.heading ? <IngredientText line={item.text} /> : item.text)}
       </div>
     </div>
   );
@@ -361,6 +411,8 @@ function Row({
   item,
   bucket,
   number,
+  listed,
+  carried,
   open,
   editing,
   onOpen,
@@ -369,6 +421,10 @@ function Row({
   item: EditItem;
   bucket: BucketName;
   number: number | null;
+  /** In the list under the step above. */
+  listed: boolean;
+  /** Going with the step being dragged. */
+  carried: boolean;
   open: boolean;
   editing: boolean;
   onOpen: (x: number) => void;
@@ -377,12 +433,13 @@ function Row({
 }) {
   const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({ id: item.id, disabled: editing });
   const look = LOOK[bucket];
-  const box = cx(look.row, "relative block w-[calc(100%+var(--bleed))]");
+  // A step's list sits close under it.
+  const box = cx(look.row, listed && "py-1.5", "relative block w-[calc(100%+var(--bleed))]");
   return (
     <li ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition, ["--bleed" as string]: look.bleed }}>
       {editing ? (
         <div className={cx(box, "bg-field ring-2 ring-leaf/45")}>
-          <RowContent item={item} bucket={bucket} number={number}>
+          <RowContent item={item} bucket={bucket} number={number} listed={listed}>
             <EditLine text={item.text} onDone={onEdited} />
           </RowContent>
         </div>
@@ -398,10 +455,10 @@ function Row({
           className={cx(
             box,
             "group cursor-grab pr-8 text-left transition-colors duration-150 active:cursor-grabbing",
-            isDragging ? "opacity-35" : open ? "bg-leaf/8 ring-1 ring-leaf/30" : "hover:bg-umber/5",
+            isDragging || carried ? "opacity-35" : open ? "bg-leaf/8 ring-1 ring-leaf/30" : "hover:bg-umber/5",
           )}
         >
-          <RowContent item={item} bucket={bucket} number={number} />
+          <RowContent item={item} bucket={bucket} number={number} listed={listed} />
           <GripVertical
             aria-hidden
             className={cx(
