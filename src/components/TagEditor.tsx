@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight, Plus, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Plus, Sparkles, X } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { headlineCase } from "../lib/extract/text";
 import { CATEGORY_NAMES, OTHER, TAG_CATEGORIES, type Tag } from "../lib/tags";
@@ -55,6 +55,7 @@ export function TagEditor({
   allTags,
   onChange,
   busy,
+  onAskAi,
 }: {
   tags: string[];
   allTags: Tag[];
@@ -62,6 +63,8 @@ export function TagEditor({
   onChange: (tags: string[], categories?: Record<string, string>) => void;
   /** Shown while tags are being chosen for the recipe. */
   busy?: boolean;
+  /** Has the AI choose tags, which the menu offers as its last row; absent when it can't. */
+  onAskAi?: () => void;
 }) {
   const names = useMemo(() => allTags.map((t) => t.name), [allTags]);
   const addRef = useRef<HTMLButtonElement>(null);
@@ -87,7 +90,9 @@ export function TagEditor({
   // New tags are title-cased: "christmas eve" becomes "Christmas Eve".
   const newName = headlineCase(text.trim().replace(/\s+/g, " "));
   const canCreate = newName !== "" && !exact && !has(newName);
-  const rowCount = filing ? CATEGORIES.length : suggestions.length + Number(canCreate);
+  // Only before typing: with a name typed, Enter should never land on it.
+  const canAskAi = Boolean(onAskAi) && !busy && text.trim() === "";
+  const rowCount = filing ? CATEGORIES.length : suggestions.length + Number(canCreate) + Number(canAskAi);
 
   // The page shouldn't scroll underneath the open menu.
   const menuRef = useRef<HTMLDivElement>(null);
@@ -180,7 +185,10 @@ export function TagEditor({
   const choose = (i: number) => {
     if (filing) add(filing, CATEGORIES[i]);
     else if (i < suggestions.length) add(suggestions[i]);
-    else {
+    else if (canAskAi) {
+      setAdding(false);
+      onAskAi?.();
+    } else {
       setFiling(newName);
       // Other unless she picks something, so a hurried Enter never misfiles a tag.
       setHighlight(CATEGORIES.length - 1);
@@ -359,6 +367,15 @@ export function TagEditor({
                       <span className="truncate">New tag “{newName}”</span>
                       <ChevronRight className="ml-auto size-4 shrink-0" />
                     </>,
+                  )}
+                {canAskAi &&
+                  row(
+                    suggestions.length,
+                    <>
+                      <Sparkles className="size-3.5 shrink-0" />
+                      Choose tags with AI
+                    </>,
+                    suggestions.length > 0 ? "mt-1 border-t border-line pt-1" : undefined,
                   )}
               </ul>
             )

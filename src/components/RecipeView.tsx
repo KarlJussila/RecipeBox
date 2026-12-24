@@ -264,6 +264,7 @@ export function RecipeView({
   refreshKey,
   allTags,
   tagging,
+  onChooseTags,
   sheetSlot,
   alone,
   onBack,
@@ -279,6 +280,8 @@ export function RecipeView({
   allTags: Tag[];
   /** True while the AI is choosing tags for this recipe. */
   tagging: boolean;
+  /** Has the AI choose tags for this recipe; absent when AI is off. */
+  onChooseTags?: () => void;
   /** Where the ingredients sheet goes, beside the card; without one they stay on the card. */
   sheetSlot: HTMLElement | null;
   /** No sidebar beside the page: the ingredients go on the card, and the header clears the macOS window buttons. */
@@ -460,7 +463,7 @@ export function RecipeView({
             </figure>
           </section>
 
-          <TagEditor tags={recipe.tags} allTags={allTags} onChange={setTags} busy={tagging} />
+          <TagEditor tags={recipe.tags} allTags={allTags} onChange={setTags} busy={tagging} onAskAi={onChooseTags} />
 
           {sheetSlot &&
             createPortal(<IngredientsSheet sections={ingredients} servings={recipe.servings} checked={checked} />, sheetSlot)}

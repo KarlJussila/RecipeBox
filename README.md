@@ -55,6 +55,8 @@ Open **Settings → AI** and turn on **Use AI**.
 
 From then on, new recipes are tagged as they're saved. Recipes already in the box are left alone until you click **Tag … older recipes**.
 
+To tag one recipe, open it, click the **+** tab, and choose **Choose tags with AI** at the bottom of the menu. It adds to the tags already there, and works with automatic tagging off.
+
 The app keeps its own copy of one tested opencode version, set in `install.rs`, and updates of the app replace it. That copy has its own sign-ins, so it shares nothing with an opencode you use in a terminal.
 
 A model server that opencode doesn't know, like one on your own network, goes in `opencode-config/opencode.json` in the data folder, in [opencode's config format](https://opencode.ai/docs/providers). Its models then appear in Settings.

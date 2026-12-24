@@ -103,14 +103,15 @@ export async function importUrl(url: string, model: string | null): Promise<Impo
   }
 }
 
-/** Asks the AI for tags and applies them, keeping any tags added by hand meanwhile. */
-export async function tagRecipe(id: string, model: string): Promise<string[] | null> {
+/** Asks the AI for tags and adds them to the recipe's own. Returns how many were new to it. */
+export async function tagRecipe(id: string, model: string): Promise<number> {
   const recipe = await api.getRecipe(id);
-  if (!recipe || !recipe.needsTags) return null;
+  if (!recipe) return 0;
   const suggested = await suggestTags(model, recipe, await api.allTags());
-  const merged = [...recipe.tags];
-  for (const tag of suggested) {
-    if (!merged.some((t) => t.toLowerCase() === tag.name.toLowerCase())) merged.push(tag.name);
-  }
-  return api.setRecipeTags(id, merged, Object.fromEntries(suggested.map((t) => [t.name, t.category])));
+  // Read again, since the tags may have been changed by hand while the AI was choosing.
+  const tags = (await api.getRecipe(id))?.tags;
+  if (!tags) return 0;
+  const added = suggested.filter((s) => !tags.some((t) => t.toLowerCase() === s.name.toLowerCase()));
+  await api.setRecipeTags(id, [...tags, ...added.map((t) => t.name)], Object.fromEntries(added.map((t) => [t.name, t.category])));
+  return added.length;
 }

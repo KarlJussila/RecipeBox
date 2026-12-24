@@ -83,29 +83,40 @@ export default function App() {
   // ---- Automatic tagging ---------------------------------------------------
   // With AI on, recipes are saved untagged and tagged afterwards, so imports never wait on
   // the AI service. Anything left untagged (offline, service hiccup) is retried soon,
-  // backing off to every 15 minutes.
+  // backing off to every 15 minutes. A recipe whose tags were asked for on its own page goes
+  // next, whether or not the rest are tagged automatically.
   const taggingRun = useRef(false);
+  const askedFor = useRef<string[]>([]);
   const retryTimer = useRef(0);
   const retryDelay = useRef(RETRY_MIN_MS);
   const tagPending = useCallback(
     async (opts: { reportErrors?: boolean } = {}) => {
-      if (taggingRun.current || !autoTagging(settingsRef.current)) return;
+      if (taggingRun.current || (askedFor.current.length === 0 && !autoTagging(settingsRef.current))) return;
       taggingRun.current = true;
       window.clearTimeout(retryTimer.current);
       let failed = false;
       try {
         // Asked again each time so recipes imported meanwhile are included, and so a change
         // in Settings takes effect after the recipe being tagged.
-        for (let ai = autoTagging(settingsRef.current); ai; ai = autoTagging(settingsRef.current)) {
-          const id = await api.nextUntagged(ai.tagFrom);
-          if (!id) break;
+        for (;;) {
+          const asked = askedFor.current.shift();
+          // After a failure, only recipes that were asked for are still tried.
+          const auto = failed ? null : autoTagging(settingsRef.current);
+          const id = asked ?? (auto && (await api.nextUntagged(auto.tagFrom)));
+          if (!id) {
+            if (askedFor.current.length > 0) continue;
+            break;
+          }
           setTagging((s) => new Set(s).add(id));
           try {
-            await tagRecipe(id, ai.model);
+            const model = activeModel(settingsRef.current?.ai);
+            if (!model) throw new Error("AI is off");
+            const added = await tagRecipe(id, model);
+            if (asked && added === 0) toast({ message: "The AI found no more tags to add", tone: "info" });
           } catch (e) {
-            if (opts.reportErrors) toast({ message: `Couldn't choose tags: ${e instanceof Error ? e.message : e}`, tone: "error" });
+            if (asked || opts.reportErrors) toast({ message: `Couldn't choose tags: ${e instanceof Error ? e.message : e}`, tone: "error" });
             failed = true;
-            break;
+            continue;
           } finally {
             setTagging((s) => {
               const rest = new Set(s);
@@ -126,6 +137,11 @@ export default function App() {
     },
     [refresh, toast],
   );
+  const chooseTags = (id: string) => {
+    askedFor.current.push(id);
+    setTagging((s) => new Set(s).add(id));
+    void tagPending();
+  };
 
   // An update of the app can need a newer opencode. It's downloaded right away, so the first
   // recipe that needs the AI doesn't wait for it. A failure is tried again by that recipe's job.
@@ -467,6 +483,7 @@ export default function App() {
                 refreshKey={refreshKey}
                 allTags={tags}
                 tagging={tagging.has(view.id)}
+                onChooseTags={activeModel(settings?.ai) ? () => chooseTags(view.id) : undefined}
                 sheetSlot={sheetMode ? sheetSlot : null}
                 alone={alone}
                 onBack={backToList}
