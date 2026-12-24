@@ -167,8 +167,6 @@ function AiSetup({ ai, onSave }: { ai: AiSettings; onSave: SaveAi }) {
   const [models, setModels] = useState<AiModel[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
-  const [model, setModel] = useState(ai.model);
-  const [check, setCheck] = useState<{ state: "idle" | "checking" | "ok" } | { state: "failed"; message: string }>({ state: "idle" });
 
   const load = useCallback(async (signedInTo?: string) => {
     setError(null);
@@ -191,17 +189,6 @@ function AiSetup({ ai, onSave }: { ai: AiSettings; onSave: SaveAi }) {
   }, [load]);
 
   const signedIn = (services ?? []).flatMap((service) => service.connections.map((connection) => ({ service, connection })));
-
-  const checkAndSave = async () => {
-    setCheck({ state: "checking" });
-    try {
-      await testModel(model);
-      await onSave({ model });
-      setCheck({ state: "ok" });
-    } catch (e) {
-      setCheck({ state: "failed", message: words(e) });
-    }
-  };
 
   return (
     <>
@@ -254,27 +241,7 @@ function AiSetup({ ai, onSave }: { ai: AiSettings; onSave: SaveAi }) {
       </Section>
 
       <Section title="Model">
-        <ModelPicker
-          models={models}
-          value={model}
-          onChange={(id) => {
-            setModel(id);
-            setCheck({ state: "idle" });
-          }}
-        />
-        <div className="flex items-center gap-3">
-          <Button variant="primary" onClick={checkAndSave} disabled={!model || check.state === "checking"}>
-            {check.state === "checking" ? "Checking…" : "Check and save"}
-          </Button>
-          {check.state === "checking" && <Spinner />}
-          {check.state === "ok" && (
-            <span role="status" className="inline-flex items-center gap-1.5 text-[15px] font-semibold text-leaf-strong">
-              <Check className="size-4" /> Working and saved
-            </span>
-          )}
-          {check.state === "idle" && model !== ai.model && <span className="text-sm text-ink-soft">Not saved yet</span>}
-        </div>
-        {check.state === "failed" && <Problem>{check.message}</Problem>}
+        <ModelPicker models={models} value={ai.model} onChange={(model) => void onSave({ model })} />
       </Section>
 
       <Tagging ai={ai} onSave={onSave} />
@@ -294,6 +261,7 @@ function AiSetup({ ai, onSave }: { ai: AiSettings; onSave: SaveAi }) {
 function ModelPicker({ models, value, onChange }: { models: AiModel[] | null; value: string; onChange: (id: string) => void }) {
   const [open, setOpen] = useState(!value);
   const [query, setQuery] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
   const chosen = models?.find((m) => m.id === value);
   const providers = useMemo(() => {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -308,17 +276,21 @@ function ModelPicker({ models, value, onChange }: { models: AiModel[] | null; va
 
   if (!open) {
     return (
-      <div className="flex items-center gap-3">
-        <p className="min-w-0 flex-1 text-[15px] text-ink">
-          {chosen?.name ?? value}
-          {chosen && <span className="ml-2.5 text-sm text-ink-faint">{chosen.provider}</span>}
-          {models && !chosen && (
-            <span className="block text-sm text-ink-soft">It isn’t among the models you can use now. Sign in to its service, or choose another.</span>
-          )}
-        </p>
-        <Button size="sm" onClick={() => setOpen(true)}>
-          Change
-        </Button>
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <p className="min-w-0 flex-1 text-[15px] text-ink">
+            {chosen?.name ?? value}
+            {chosen && <span className="ml-2.5 text-sm text-ink-faint">{chosen.provider}</span>}
+            {models && !chosen && (
+              <span className="block text-sm text-ink-soft">It isn’t among the models you can use now. Sign in to its service, or choose another.</span>
+            )}
+          </p>
+          <ModelCheck key={value} model={value} onFailed={setProblem} />
+          <Button size="sm" onClick={() => setOpen(true)}>
+            Change
+          </Button>
+        </div>
+        {problem && <Problem>{problem}</Problem>}
       </div>
     );
   }
@@ -339,6 +311,7 @@ function ModelPicker({ models, value, onChange }: { models: AiModel[] | null; va
                 aria-pressed={model.id === value}
                 onClick={() => {
                   onChange(model.id);
+                  setProblem(null);
                   setQuery("");
                   setOpen(false);
                 }}
@@ -355,6 +328,37 @@ function ModelPicker({ models, value, onChange }: { models: AiModel[] | null; va
         ))}
       </div>
     </div>
+  );
+}
+
+/** Tags a made-up recipe with the model, for anyone who wants to know that it works. */
+function ModelCheck({ model, onFailed }: { model: string; onFailed: (problem: string | null) => void }) {
+  const [state, setState] = useState<"idle" | "checking" | "ok">("idle");
+  // Choosing another model puts this one away, along with its answer.
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => void (gone.current = true);
+  }, []);
+  const check = async () => {
+    setState("checking");
+    onFailed(null);
+    const problem = await testModel(model).then(() => null, words);
+    if (gone.current) return;
+    setState(problem === null ? "ok" : "idle");
+    onFailed(problem);
+  };
+  if (state === "ok") {
+    return (
+      <span role="status" className="inline-flex items-center gap-1.5 px-3 text-sm font-semibold text-leaf-strong">
+        <Check className="size-4" /> Working
+      </span>
+    );
+  }
+  return (
+    <Button variant="ghost" size="sm" onClick={check} disabled={state === "checking"}>
+      {state === "checking" ? "Checking…" : "Check"}
+    </Button>
   );
 }
 

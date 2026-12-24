@@ -51,7 +51,7 @@ Open **Settings → AI** and turn on **Use AI**.
 
 1. The app asks to download [opencode](https://opencode.ai), the program it reaches AI services through (about 114 MB on a Mac, 235 MB unpacked).
 2. Click **Sign in to a service…** and pick one, such as OpenAI. Sign in through the browser, or paste an API key. Some models from OpenCode itself need no account.
-3. Pick a model and click **Check and save**, which tags a made-up recipe to see that the model works.
+3. Pick a model. To see that it works, click **Check** beside it, which tags a made-up recipe.
 
 From then on, new recipes are tagged as they're saved. Recipes already in the box are left alone until you click **Tag … older recipes**.
 
