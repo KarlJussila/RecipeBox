@@ -6,15 +6,23 @@ print-friendly layout.
 
 ![The recipe collection, with the newest recipe at the top](docs/screenshots/library.webp)
 
-| Filter by tag | Read a recipe | Cook one step at a time |
-|---|---|---|
-| ![Italian recipes only](docs/screenshots/tags.webp) | ![A recipe beside its ingredients](docs/screenshots/recipe.webp) | ![The first step in large type, with the ingredients beside it](docs/screenshots/cooking.webp) |
-
 - **Tauri 2** app (Rust backend, React + Tailwind frontend), so it's small and native on macOS and Linux.
 - Recipes live in a local **SQLite** database with full-text search. Photos are downloaded, so everything works offline.
 - A **Chrome extension** sends the page you're looking at to the app. Because it reads the page from your own logged-in browser, subscription sites like NYT Cooking work.
 - On an NYT Cooking recipe box page, the extension can save the **whole list** (all saved recipes, or one folder). It pages through the list in a background tab, then fetches each recipe with your login, two seconds apart. Recipes already in the app are skipped, so running it again only adds new saves.
 - An **AI model** can sort recipes into categorized tags (dish, ingredient, cuisine, dietary, method) and read pages that lack structured recipe data. It's off until you turn it on in Settings, where you sign in to an AI service and pick a model. Everything else works without it.
+
+Click a tag to see only those recipes.
+
+![The collection showing only Italian recipes](docs/screenshots/tags.webp)
+
+A recipe opens beside its ingredients, which you can check off as you go.
+
+![A recipe for a galette beside its ingredients](docs/screenshots/recipe.webp)
+
+**Start cooking** shows one step at a time, in type large enough to read from across the counter.
+
+![The first step in large type, with the ingredients beside it](docs/screenshots/cooking.webp)
 
 ## How importing works
 
