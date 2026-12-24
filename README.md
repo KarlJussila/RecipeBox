@@ -76,6 +76,16 @@ Everything lives in the app data folder (**Settings → Backups → Open data fo
 
 **Save a backup…** writes one `.zip` with the database and every photo. Settings and sign-ins stay out of it. **Restore from a backup…** replaces the library and keeps a snapshot of the old one in `backups/`.
 
+### Exporting and importing recipes
+
+A `.recipebox` file holds one recipe, or as many as you choose, to give to someone else or move between computers. Importing one only adds recipes; it never changes or replaces any.
+
+- **One recipe:** open it and click the export button beside Print.
+- **All or some:** click **Export…** above the recipes. It lists the recipes showing, so tags, favorites, or a search in the library narrow it first. In the list, pick a tag or untick recipes to leave them out.
+- **To import:** click **Add a recipe → Import from a file…** and choose which recipes to add. Recipes already in the box start unticked, and ticking one adds a second copy.
+
+The file keeps everything about a recipe, including its photo, tags, favorite mark, and your kitchen notes. It's a zip with `recipes.json` and an `images/` folder.
+
 ## Development
 
 Prerequisites: Node.js, Rust, and the [Tauri system dependencies](https://tauri.app/start/prerequisites/) (on Linux, `webkit2gtk-4.1`).
@@ -110,7 +120,8 @@ src-tauri/src/
   install.rs          downloads the app's own opencode
   accounts.rs         asks opencode for services, sign-ins, and models
   opencode.rs         runs AI jobs through opencode
-  backup.rs           zip export/restore, daily snapshots
+  backup.rs           whole-library backups, daily snapshots
+  recipe_file.rs      recipe files: export and import of chosen recipes
 extension/            Chrome extension (Manifest V3, no build step)
 ```
 

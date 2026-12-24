@@ -7,7 +7,7 @@ use zip::write::SimpleFileOptions;
 use crate::db::Db;
 
 const DB_ENTRY: &str = "recipes.db";
-const IMAGES_PREFIX: &str = "images/";
+pub const IMAGES_PREFIX: &str = "images/";
 const DAILY_BACKUPS_KEPT: usize = 14;
 
 fn err(e: impl std::fmt::Display) -> String {

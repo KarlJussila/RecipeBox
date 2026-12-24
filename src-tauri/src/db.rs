@@ -437,18 +437,17 @@ impl Db {
     pub fn set_tags(&mut self, id: &str, tags: &[String], categories: &HashMap<String, String>) -> Result<Vec<String>> {
         let tx = self.conn.transaction().map_err(err)?;
         set_tags(&tx, id, tags)?;
-        for (name, category) in categories {
-            tx.execute(
-                "UPDATE tags SET category = ?2 WHERE name = ?1 AND category IS NULL",
-                params![name.trim(), category],
-            )
-            .map_err(err)?;
-        }
+        fill_tag_categories(&tx, categories)?;
         tx.execute("UPDATE recipes SET needs_tags = 0 WHERE id = ?1", [id]).map_err(err)?;
         let tags = tags_for(&tx, id)?;
         index_recipe(&tx, id)?;
         tx.commit().map_err(err)?;
         Ok(tags)
+    }
+
+    /// Fills in the category of tags that don't have one yet.
+    pub fn fill_tag_categories(&self, categories: &HashMap<String, String>) -> Result<()> {
+        fill_tag_categories(&self.conn, categories)
     }
 
     /// Returns recipe ids matching the query, best match first.
@@ -638,6 +637,17 @@ fn set_tags(tx: &Transaction, recipe_id: &str, tags: &[String]) -> Result<()> {
         .map_err(err)?;
     }
     prune_tags(tx)
+}
+
+fn fill_tag_categories(conn: &Connection, categories: &HashMap<String, String>) -> Result<()> {
+    for (name, category) in categories {
+        conn.execute(
+            "UPDATE tags SET category = ?2 WHERE name = ?1 AND category IS NULL",
+            params![name.trim(), category],
+        )
+        .map_err(err)?;
+    }
+    Ok(())
 }
 
 /// Tags only exist while at least one recipe uses them, unless created on their own.

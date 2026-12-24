@@ -1,4 +1,4 @@
-import { ChevronDown, Menu, Plus, Puzzle, Search, SearchX, X } from "lucide-react";
+import { ChevronDown, FileOutput, Menu, Plus, Puzzle, Search, SearchX, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
 import type { RecipeSummary } from "../lib/types";
 import { hasFilters, NO_FILTERS, type Filters, type Sort } from "../state";
@@ -46,6 +46,7 @@ export function LibraryView({
   onOpen,
   onToggleFavorite,
   onAdd,
+  onExport,
   onExtensionHelp,
   menu,
 }: {
@@ -60,6 +61,8 @@ export function LibraryView({
   onOpen: (id: string) => void;
   onToggleFavorite: (r: RecipeSummary) => void;
   onAdd: () => void;
+  /** Exports the recipes showing. */
+  onExport: () => void;
   onExtensionHelp: () => void;
   /** On a narrow window, the button that draws out the index. */
   menu: { open: boolean; toggle: () => void } | null;
@@ -183,6 +186,11 @@ export function LibraryView({
                 </button>
               )}
               <div className="flex-1" />
+              {results.length > 0 && (
+                <Button variant="ghost" size="sm" icon={<FileOutput className="size-4" />} onClick={onExport} className="h-9 text-[15px]">
+                  Export…
+                </Button>
+              )}
               {!filters.query.trim() && library.length > 1 && (
                 <label className="relative">
                   <span className="sr-only">Sort by</span>

@@ -1,5 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, ChefHat, ExternalLink, FileSearch, Heart, Pencil, Printer, Trash2 } from "lucide-react";
+import { ArrowLeft, ChefHat, ExternalLink, FileOutput, FileSearch, Heart, Pencil, Printer, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
@@ -268,6 +268,7 @@ export function RecipeView({
   alone,
   onBack,
   onEdit,
+  onExport,
   onDeleted,
   onChanged,
 }: {
@@ -285,6 +286,7 @@ export function RecipeView({
   onBack: () => void;
   /** Opens the editor, on the page the recipe came from when `page` is set. */
   onEdit: () => void;
+  onExport: (recipe: Recipe) => void;
   onDeleted: () => void;
   onChanged: () => void;
 }) {
@@ -389,6 +391,9 @@ export function RecipeView({
         </IconButton>
         <IconButton label="Print" onClick={() => window.print()}>
           <Printer className="size-5" />
+        </IconButton>
+        <IconButton label="Export to a file" onClick={() => onExport(recipe)}>
+          <FileOutput className="size-5" />
         </IconButton>
         <IconButton label="Delete recipe" onClick={() => setConfirmDelete(true)}>
           <Trash2 className="size-5" />

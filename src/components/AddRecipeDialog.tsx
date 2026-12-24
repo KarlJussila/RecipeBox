@@ -1,4 +1,4 @@
-import { Link2, LoaderCircle, PenLine, Puzzle } from "lucide-react";
+import { FileInput, Link2, LoaderCircle, PenLine, Puzzle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, Dialog, Input } from "./ui";
 
@@ -11,6 +11,7 @@ export function AddRecipeDialog({
   onClose,
   onImport,
   onWriteOwn,
+  onOpenFile,
   onShowExtensionHelp,
 }: {
   open: boolean;
@@ -18,6 +19,7 @@ export function AddRecipeDialog({
   /** Resolves with an error message, or null on success. */
   onImport: (url: string) => Promise<string | null>;
   onWriteOwn: () => void;
+  onOpenFile: () => void;
   onShowExtensionHelp: () => void;
 }) {
   const [url, setUrl] = useState("");
@@ -92,9 +94,12 @@ export function AddRecipeDialog({
         </p>
       </div>
 
-      <div className="mt-5 flex items-center justify-center">
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-x-2">
         <Button variant="ghost" icon={<PenLine className="size-4" />} onClick={onWriteOwn}>
-          Or type in a recipe yourself
+          Type in a recipe yourself
+        </Button>
+        <Button variant="ghost" icon={<FileInput className="size-4" />} onClick={onOpenFile}>
+          Import from a file…
         </Button>
       </div>
     </Dialog>

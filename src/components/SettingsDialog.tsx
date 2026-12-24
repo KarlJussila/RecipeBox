@@ -152,7 +152,8 @@ function BackupTab({ info, onRestored }: { info: AppInfo; onRestored: () => void
     <div className="space-y-5">
       <p className="text-[15px] leading-relaxed text-ink-soft">
         Recipe Box quietly keeps a copy of your recipes every day (the last two weeks). A backup file holds
-        everything, including photos, so you can keep it somewhere safe or move it to another computer.
+        everything, including photos, so you can keep it somewhere safe or move it to another computer. To share only
+        some recipes, use Export above your recipes, or on a recipe’s own page.
       </p>
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" onClick={exportBackup} disabled={busy}>

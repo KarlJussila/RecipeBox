@@ -4,6 +4,7 @@ mod db;
 mod fetch;
 mod install;
 mod opencode;
+mod recipe_file;
 mod server;
 mod thumbs;
 mod tools;
@@ -324,6 +325,25 @@ async fn restore_backup(state: State<'_, AppState>, src: PathBuf) -> Result<()> 
     result
 }
 
+#[tauri::command]
+async fn export_recipes(state: State<'_, AppState>, ids: Vec<String>, dest: PathBuf) -> Result<()> {
+    let db = state.db.lock().unwrap();
+    recipe_file::export(&db, &state.images_dir, &ids, &dest)
+}
+
+/// Lists the recipes in a recipe file, to choose which to add.
+#[tauri::command]
+async fn read_recipe_file(state: State<'_, AppState>, src: PathBuf) -> Result<Vec<recipe_file::Listed>> {
+    let db = state.db.lock().unwrap();
+    recipe_file::list(&db, &src)
+}
+
+#[tauri::command]
+async fn import_recipes(state: State<'_, AppState>, src: PathBuf, ids: Vec<String>) -> Result<Vec<String>> {
+    let mut db = state.db.lock().unwrap();
+    recipe_file::import(&mut db, &state.images_dir, &src, &ids)
+}
+
 /// Removes images that no recipe refers to, e.g. from an import that was abandoned.
 fn remove_orphan_images(db: &Db, images_dir: &Path) {
     let Ok(used) = db.image_files() else { return };
@@ -476,6 +496,9 @@ pub fn run() {
             resolve_import,
             export_backup,
             restore_backup,
+            export_recipes,
+            read_recipe_file,
+            import_recipes,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Recipe Box");

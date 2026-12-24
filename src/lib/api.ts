@@ -68,6 +68,16 @@ export interface JobEnd {
   session: string | null;
 }
 
+/** A recipe in a recipe file, before it's added. */
+export interface ListedRecipe {
+  id: string;
+  title: string;
+  sourceName: string | null;
+  tags: string[];
+  /** Whether the box already has it, or one saved from the same page. */
+  inBox: boolean;
+}
+
 /** Sent by Rust when the model calls one of a running job's tools. */
 /** The app's answer to a tool call: what the model reads, and whether it ends the job. */
 export interface ToolResult {
@@ -158,4 +168,8 @@ export const api = {
   resolveImport: (id: string, result: unknown) => invoke<void>("resolve_import", { id, result }),
   exportBackup: (dest: string) => invoke<void>("export_backup", { dest }),
   restoreBackup: (src: string) => invoke<void>("restore_backup", { src }),
+  exportRecipes: (ids: string[], dest: string) => invoke<void>("export_recipes", { ids, dest }),
+  readRecipeFile: (src: string) => invoke<ListedRecipe[]>("read_recipe_file", { src }),
+  /** Adds recipes from a file, and returns their ids here. */
+  importRecipes: (src: string, ids: string[]) => invoke<string[]>("import_recipes", { src, ids }),
 };

@@ -1,10 +1,12 @@
 import { listen } from "@tauri-apps/api/event";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AddRecipeDialog, looksLikeUrl } from "./components/AddRecipeDialog";
 import { ManageTagsDialog } from "./components/ManageTagsDialog";
 import { RecipeEditor } from "./components/RecipeEditor";
 import { LibraryView } from "./components/LibraryView";
+import { RecipePicker, type Pick } from "./components/RecipePicker";
 import { RecipeView } from "./components/RecipeView";
 import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
@@ -13,6 +15,7 @@ import { api, type AiSettings, type Settings } from "./lib/api";
 import { importHtml, importUrl, tagRecipe, type ImportResult } from "./lib/importer";
 import { activeModel } from "./lib/llm";
 import { turnPage } from "./lib/motion";
+import { chooseRecipeFile, countRecipes, exportRecipes } from "./lib/recipeFiles";
 import { INDEX_QUERY, SHEET_QUERY, useMedia } from "./lib/useMedia";
 import type { Recipe, RecipeSummary } from "./lib/types";
 import { allTagCounts, NO_FILTERS, useFilteredRecipes, useLibrary, type Filters } from "./state";
@@ -38,6 +41,7 @@ export default function App() {
   const [addOpen, setAddOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [tagsOpen, setTagsOpen] = useState(false);
+  const [picking, setPicking] = useState<Pick | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [tagging, setTagging] = useState<Set<string>>(new Set());
   /** The recipe last opened: its card is the one the page turns from and back to. */
@@ -288,6 +292,50 @@ export default function App() {
     };
   }, [importFromUrl, toast]);
 
+  // ---- Recipe files --------------------------------------------------------
+  const exportToFile = async (chosen: { id: string; title: string }[]) => {
+    try {
+      const dest = await exportRecipes(chosen);
+      if (!dest) return false;
+      const what = chosen.length === 1 ? `“${chosen[0].title}”` : countRecipes(chosen.length);
+      toast({ message: `Exported ${what}`, tone: "success", action: { label: "Show", run: () => revealItemInDir(dest) } });
+    } catch (e) {
+      toast({ message: `Couldn’t export: ${e}`, tone: "error" }, 8000);
+    }
+    return true;
+  };
+
+  const importFromFile = async () => {
+    const add = async (src: string, chosen: { id: string; title: string }[]) => {
+      try {
+        const ids = await api.importRecipes(src, chosen.map((r) => r.id));
+        if (ids.length === 1) {
+          setView({ name: "recipe", id: ids[0] });
+        } else {
+          // Where the new ones show first.
+          setFilters(NO_FILTERS);
+          setView({ name: "list" });
+          listScroll.current?.scrollTo(0, 0);
+        }
+        toast({ message: ids.length === 1 ? `Saved “${chosen[0].title}”` : `Saved ${countRecipes(ids.length)}`, tone: "success" });
+      } catch (e) {
+        toast({ message: `Couldn’t import: ${e}`, tone: "error" }, 8000);
+      }
+      await refresh();
+      void tagPending();
+      return true;
+    };
+    const src = await chooseRecipeFile();
+    if (!src) return;
+    try {
+      const found = await api.readRecipeFile(src);
+      if (found.length === 1 && !found[0].inBox) await add(src, found);
+      else setPicking({ title: "Import recipes", verb: "Import", recipes: found, run: (chosen) => add(src, chosen) });
+    } catch (e) {
+      toast({ message: String(e), tone: "error" }, 8000);
+    }
+  };
+
   // ---- Navigation ----------------------------------------------------------
   /** The card in the box a recipe turns from and back to. */
   const tileFor = (id: string | null) => (id ? listScroll.current?.querySelector<HTMLElement>(`[data-tile="${CSS.escape(id)}"]`) : null);
@@ -394,6 +442,7 @@ export default function App() {
           onOpen={openRecipe}
           onToggleFavorite={toggleFavorite}
           onAdd={() => setAddOpen(true)}
+          onExport={() => setPicking({ title: "Export recipes", verb: "Export", recipes: results, run: exportToFile })}
           onExtensionHelp={() => setSettingsTab("extension")}
           menu={!roomy ? { open: menuOpen, toggle: () => setMenuOpen((o) => !o) } : null}
         />
@@ -422,6 +471,7 @@ export default function App() {
                 alone={alone}
                 onBack={backToList}
                 onEdit={() => setView({ name: "edit", id: view.id, from: view })}
+                onExport={(recipe) => void exportToFile([recipe])}
                 onDeleted={async () => {
                   await reload();
                   backToList();
@@ -456,6 +506,10 @@ export default function App() {
           setAddOpen(false);
           setView({ name: "edit", id: null, from: view });
         }}
+        onOpenFile={() => {
+          setAddOpen(false);
+          void importFromFile();
+        }}
         onShowExtensionHelp={() => {
           setAddOpen(false);
           setSettingsTab("extension");
@@ -468,6 +522,7 @@ export default function App() {
         onSettingsSaved={setSettings}
         onRestored={refresh}
       />
+      <RecipePicker pick={picking} onClose={() => setPicking(null)} />
       <ManageTagsDialog open={tagsOpen} onClose={() => setTagsOpen(false)} tags={tags} counts={allTagCounts(library)} onChanged={refresh} />
     </div>
   );
