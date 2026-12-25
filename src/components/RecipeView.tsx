@@ -11,7 +11,7 @@ import type { Recipe, Section } from "../lib/types";
 import { CookingMode } from "./CookingMode";
 import { RecipeImage } from "./RecipeImage";
 import { TagEditor } from "./TagEditor";
-import { Button, cx, Dialog, IconButton, isMac, PrintedHeading } from "./ui";
+import { Button, cx, Dialog, IconButton, isMac, PrintedHeading, useToast } from "./ui";
 
 export function IngredientText({ line }: { line: string }) {
   const [amount, rest] = splitAmount(line);
@@ -298,6 +298,8 @@ export function RecipeView({
   const [cooking, setCooking] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const toast = useToast();
+  const print = () => api.print().catch((e) => toast({ message: `Couldn’t print: ${e}`, tone: "error" }));
   // Lifted here so the sheet, the card's copy, and the printout agree.
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(new Set());
   const checked: Checked = {
@@ -393,7 +395,7 @@ export function RecipeView({
           <IconButton label={recipe.favorite ? "Remove from favorites" : "Add to favorites"} onClick={toggleFavorite}>
             <Heart className={cx("size-5", recipe.favorite && "text-tomato")} fill={recipe.favorite ? "currentColor" : "none"} />
           </IconButton>
-          <IconButton label="Print" onClick={() => window.print()}>
+          <IconButton label="Print" onClick={print}>
             <Printer className="size-5" />
           </IconButton>
           <IconButton label="Export to a file" onClick={() => onExport(recipe)}>

@@ -175,4 +175,6 @@ export const api = {
   readRecipeFile: (src: string) => invoke<ListedRecipe[]>("read_recipe_file", { src }),
   /** Adds recipes from a file, and returns their ids here. */
   importRecipes: (src: string, ids: string[]) => invoke<string[]>("import_recipes", { src, ids }),
+  /** Opens the print window for the page as it is. On a Mac the app has to open it (see print.rs). */
+  print: async () => (navigator.userAgent.includes("Mac") ? invoke<void>("print_page") : window.print()),
 };

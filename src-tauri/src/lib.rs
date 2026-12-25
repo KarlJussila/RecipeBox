@@ -5,6 +5,8 @@ mod fetch;
 mod install;
 mod jobs;
 mod opencode;
+#[cfg(target_os = "macos")]
+mod print;
 mod recipe_file;
 mod server;
 mod thumbs;
@@ -502,6 +504,8 @@ pub fn run() {
             export_recipes,
             read_recipe_file,
             import_recipes,
+            #[cfg(target_os = "macos")]
+            print::print_page,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Recipe Box");
