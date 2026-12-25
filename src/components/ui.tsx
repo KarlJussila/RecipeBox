@@ -412,7 +412,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               t.tone === "error" ? "bg-tomato text-white dark:text-spine-deep" : "bg-spine text-cream",
             )}
           >
-            {t.busy && <Spinner className="border-cream/30 border-t-cream" />}
+            {t.busy && <Spinner onTin />}
             {!t.busy && t.tone === "success" && <span className="size-2 shrink-0 rounded-full bg-[#9aab55]" />}
             <p className="flex-1 leading-snug">{t.message}</p>
             {t.action && (
@@ -434,10 +434,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function Spinner({ className }: { className?: string }) {
+/** `onTin` is for the dark green of the sidebar and the messages, where the usual green wouldn't show. */
+export function Spinner({ onTin }: { onTin?: boolean }) {
   return (
     <span
-      className={cx("inline-block size-4 shrink-0 animate-spin rounded-full border-2 border-leaf/25 border-t-leaf", className)}
+      className={cx(
+        "inline-block size-4 shrink-0 animate-spin rounded-full border-2",
+        onTin ? "border-cream/30 border-t-cream" : "border-leaf/25 border-t-leaf",
+      )}
       aria-hidden
     />
   );
