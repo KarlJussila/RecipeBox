@@ -3,8 +3,10 @@ import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Archive, FolderOpen, Monitor, Moon, Palette, Puzzle, Sparkles, Sun } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, applyAppearance, loadAppInfo, type AiSettings, type AppInfo, type Appearance, type Settings } from "../lib/api";
+import type { Updates } from "../lib/updates";
 import { AiTab } from "./AiSettings";
 import { Button, cx, Dialog, isMac, useToast } from "./ui";
+import { VersionFooter } from "./UpdateNotice";
 
 export type SettingsTab = "ai" | "extension" | "appearance" | "backup";
 
@@ -166,7 +168,6 @@ function BackupTab({ info, onRestored }: { info: AppInfo; onRestored: () => void
           Open data folder
         </Button>
       </div>
-      <p className="text-sm text-ink-faint">Recipe Box {info.version}</p>
     </div>
   );
 }
@@ -174,12 +175,14 @@ function BackupTab({ info, onRestored }: { info: AppInfo; onRestored: () => void
 export function SettingsDialog({
   open,
   initialTab,
+  updates,
   onClose,
   onSettingsSaved,
   onRestored,
 }: {
   open: boolean;
   initialTab: SettingsTab;
+  updates: Updates;
   onClose: () => void;
   onSettingsSaved: (settings: Settings) => void;
   onRestored: () => void;
@@ -208,7 +211,7 @@ export function SettingsDialog({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} title="Settings" width="max-w-2xl">
+    <Dialog open={open} onClose={onClose} title="Settings" width="max-w-2xl" footer={info && <VersionFooter info={info} updates={updates} />}>
       <div role="tablist" className="mb-6 flex gap-1 rounded bg-umber/8 p-1">
         <TabButton active={tab === "ai"} icon={<Sparkles className="size-4" />} onClick={() => setTab("ai")}>
           AI

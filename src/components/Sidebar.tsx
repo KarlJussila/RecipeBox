@@ -2,8 +2,10 @@ import { BookOpen, ChevronDown, EyeOff, Heart, Settings, Sprout, X } from "lucid
 import { useState, type ReactNode } from "react";
 import { groupTags, type Tag } from "../lib/tags";
 import type { RecipeSummary } from "../lib/types";
+import type { Updates } from "../lib/updates";
 import type { Filters } from "../state";
 import { CATEGORY_ICONS, cx, isMac, Sprig } from "./ui";
+import { UpdateNotice } from "./UpdateNotice";
 
 const TIME_OPTIONS: { label: string; minutes: number | null }[] = [
   { label: "Any time", minutes: null },
@@ -79,6 +81,7 @@ export function Sidebar({
   filteredTagCounts,
   onManageTags,
   onSettings,
+  updates,
   sheetRef,
   onClose,
 }: {
@@ -89,6 +92,7 @@ export function Sidebar({
   filteredTagCounts: Map<string, number>;
   onManageTags: () => void;
   onSettings: () => void;
+  updates: Updates;
   /** On a recipe page, the sidebar holds the recipe's ingredients instead of the index. */
   sheetRef?: (el: HTMLDivElement | null) => void;
   /** Drawn out over a narrow window, the index puts itself away from its own corner. */
@@ -287,6 +291,7 @@ export function Sidebar({
       )}
 
       <div className="border-t border-spine-line p-4">
+        {!sheetRef && <UpdateNotice updates={updates} />}
         <button
           type="button"
           onClick={onSettings}

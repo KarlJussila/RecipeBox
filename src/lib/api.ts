@@ -10,6 +10,8 @@ export interface AppInfo {
   imagesDir: string;
   extensionDir: string | null;
   extensionPort: number;
+  /** Whether the app can replace itself with a newer version. Only the Mac app can. */
+  canUpdate: boolean;
 }
 
 export interface ImportRequest {
@@ -177,4 +179,13 @@ export const api = {
   importRecipes: (src: string, ids: string[]) => invoke<string[]>("import_recipes", { src, ids }),
   /** Opens the print window for the page as it is. On a Mac the app has to open it (see print.rs). */
   print: async () => (navigator.userAgent.includes("Mac") ? invoke<void>("print_page") : window.print()),
+  /** The number of a newer version, or null when this is the latest. */
+  checkForUpdate: () => invoke<string | null>("check_for_update"),
+  /** Puts the version just found in this one's place. It runs from the next start. */
+  installUpdate: (onProgress: (percent: number) => void) => {
+    const progress = new Channel<number>();
+    progress.onmessage = onProgress;
+    return invoke<void>("install_update", { progress });
+  },
+  restartApp: () => invoke<void>("restart_app"),
 };

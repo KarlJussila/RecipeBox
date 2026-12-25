@@ -73,11 +73,19 @@ struct TagsBody {
 
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
-        let server = match Server::http(("127.0.0.1", PORT)) {
-            Ok(server) => server,
-            Err(e) => {
-                eprintln!("Extension server couldn't start on port {PORT}: {e}");
-                return;
+        // After an update, the old copy of the app can still hold the port for a moment.
+        let mut tries = 0;
+        let server = loop {
+            match Server::http(("127.0.0.1", PORT)) {
+                Ok(server) => break server,
+                Err(_) if tries < 20 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                Err(e) => {
+                    eprintln!("Extension server couldn't start on port {PORT}: {e}");
+                    return;
+                }
             }
         };
         for request in server.incoming_requests() {

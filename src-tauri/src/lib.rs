@@ -11,6 +11,8 @@ mod recipe_file;
 mod server;
 mod thumbs;
 mod tools;
+#[cfg(target_os = "macos")]
+mod updates;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -60,6 +62,8 @@ struct AppInfo {
     images_dir: PathBuf,
     extension_dir: Option<PathBuf>,
     extension_port: u16,
+    /// Whether the app can replace itself with a newer version (see updates.rs).
+    can_update: bool,
 }
 
 #[tauri::command]
@@ -70,6 +74,7 @@ fn app_info(app: tauri::AppHandle, state: State<AppState>) -> AppInfo {
         images_dir: state.images_dir.clone(),
         extension_dir: bundled(&app, "extension").ok(),
         extension_port: server::PORT,
+        can_update: cfg!(target_os = "macos"),
     }
 }
 
@@ -423,6 +428,10 @@ pub fn run() {
             focus_main_window(app);
         }));
     }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).manage(updates::Found::default());
+    }
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
@@ -506,6 +515,12 @@ pub fn run() {
             import_recipes,
             #[cfg(target_os = "macos")]
             print::print_page,
+            #[cfg(target_os = "macos")]
+            updates::check_for_update,
+            #[cfg(target_os = "macos")]
+            updates::install_update,
+            #[cfg(target_os = "macos")]
+            updates::restart_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Recipe Box");

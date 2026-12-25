@@ -34,8 +34,31 @@ npm run tauri build                              # Build installers for this pla
 ```
 
 The [Release workflow](../.github/workflows/release.yml) builds for Apple
-silicon and x86-64 Linux. Push a tag such as `v0.2.0` or run the workflow
-manually to attach installers to a draft GitHub release.
+silicon and x86-64 Linux, and attaches the installers to a draft GitHub release.
+
+## Release a new version
+
+Publishing a release on GitHub sends it to every Mac with the app. Each one shows
+an **Update** button the next time it checks, which is when the app opens and once a day.
+
+1. Set the new version in [tauri.conf.json](../src-tauri/tauri.conf.json),
+   [package.json](../package.json), and [Cargo.toml](../src-tauri/Cargo.toml).
+   A Mac updates only when the version in `tauri.conf.json` is higher than its own.
+2. Commit, then push a matching tag, such as `v0.2.1`. The workflow makes the draft.
+3. Check that the draft includes `latest.json`, write its notes, and publish it.
+   Leave **Set as a pre-release** off, or the app won’t see it.
+
+The Mac app installs only updates signed with the project’s private key. The
+workflow reads the key from the `TAURI_SIGNING_PRIVATE_KEY` secret on GitHub, and
+[tauri.macos.conf.json](../src-tauri/tauri.macos.conf.json) has the matching public key.
+GitHub never shows a secret again, so keep a copy of the private key in a password manager.
+If it’s lost, make a new pair. Everyone then has to install the next version by hand once.
+
+To build installers on a Mac without the key, turn off the signed update file.
+
+```sh
+npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
 
 ## Change the app icon
 

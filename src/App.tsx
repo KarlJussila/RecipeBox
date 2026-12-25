@@ -17,6 +17,7 @@ import { activeModel } from "./lib/llm";
 import { turnPage } from "./lib/motion";
 import { chooseRecipeFile, countRecipes, exportRecipes } from "./lib/recipeFiles";
 import { RETRY_MAX_MS, tagQueue, tagsAtOnce } from "./lib/tagQueue";
+import { useUpdates } from "./lib/updates";
 import { INDEX_QUERY, SHEET_QUERY, useMedia } from "./lib/useMedia";
 import type { Recipe, RecipeSummary } from "./lib/types";
 import { allTagCounts, NO_FILTERS, useFilteredRecipes, useLibrary, type Filters } from "./state";
@@ -62,6 +63,8 @@ export default function App() {
   useEffect(() => {
     if (!tucked) setMenuOpen(false);
   }, [tucked]);
+
+  const updates = useUpdates(view.name === "list" && !addOpen);
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -390,6 +393,7 @@ export default function App() {
       filteredTagCounts={tagCounts}
       onManageTags={() => setTagsOpen(true)}
       onSettings={() => setSettingsTab("ai")}
+      updates={updates}
       sheetRef={sheetRef}
       onClose={onClose}
     />
@@ -499,6 +503,7 @@ export default function App() {
       <SettingsDialog
         open={settingsTab !== null}
         initialTab={settingsTab ?? "ai"}
+        updates={updates}
         onClose={() => setSettingsTab(null)}
         onSettingsSaved={setSettings}
         onRestored={refresh}

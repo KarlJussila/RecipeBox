@@ -36,7 +36,8 @@ Download the installer for your computer from [GitHub Releases](https://github.c
 - **Mac with Apple silicon** (macOS 12 or later) — Open the `.dmg` and drag
   **Recipe Box** to Applications. The app isn’t notarized. If macOS blocks the
   first launch, dismiss the warning, then go to **System Settings → Privacy & Security**
-  and click **Open Anyway**.
+  and click **Open Anyway**. After that, the app tells you when a new version is
+  out. Click **Update** to install it. Your recipes stay as they are.
 - **Linux** (x86-64) — Install the `.deb` on Debian or Ubuntu, or make the
   `.AppImage` executable and run it.
 
