@@ -37,6 +37,14 @@ The [Release workflow](../.github/workflows/release.yml) builds for Apple
 silicon and x86-64 Linux. Push a tag such as `v0.2.0` or run the workflow
 manually to attach installers to a draft GitHub release.
 
+## Change the app icon
+
+Edit [icon.svg](../assets/icon.svg), then redraw every size for Mac, Windows, and Linux.
+
+```sh
+python3 assets/icons.py   # Needs Pillow and rsvg-convert
+```
+
 ## How a web page becomes a recipe
 
 1. For a pasted link, [fetch.rs](../src-tauri/src/fetch.rs) downloads the page.
