@@ -374,171 +374,175 @@ export function RecipeView({
   // `relative` keeps the ingredients' visually hidden checkboxes positioned inside this
   // scroller; otherwise they hang off the page body and the whole window scrolls.
   return (
-    <div ref={scrollRef} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 8)} className="scrollbar-quiet @container relative h-full overflow-y-auto print:h-auto print:overflow-visible">
-      <header
-        data-tauri-drag-region
-        className={cx(
-          "no-print sticky top-0 z-10 flex items-center gap-1 px-8 transition-colors duration-200",
-          isMac ? "h-16 pt-2" : "h-16",
-          isMac && alone && "pl-24",
-          // Cut from the same sheet as the page, so it doesn't show as a strip.
-          scrolled && "paper-sheet border-b border-(--sheet-border) [--sheet-size:100cqw_100vh]",
-        )}
-      >
-        <Button variant="ghost" icon={<ArrowLeft className="size-[18px]" />} onClick={onBack} className="-ml-3">
-          All recipes
-        </Button>
-        <div className="flex-1" data-tauri-drag-region />
-        <IconButton label={recipe.favorite ? "Remove from favorites" : "Add to favorites"} onClick={toggleFavorite}>
-          <Heart className={cx("size-5", recipe.favorite && "text-tomato")} fill={recipe.favorite ? "currentColor" : "none"} />
-        </IconButton>
-        <IconButton label="Print" onClick={() => window.print()}>
-          <Printer className="size-5" />
-        </IconButton>
-        <IconButton label="Export to a file" onClick={() => onExport(recipe)}>
-          <FileOutput className="size-5" />
-        </IconButton>
-        <IconButton label="Delete recipe" onClick={() => setConfirmDelete(true)}>
-          <Trash2 className="size-5" />
-        </IconButton>
-        <Button icon={<Pencil className="size-4" />} onClick={onEdit} className="ml-2">
-          Edit
-        </Button>
-      </header>
-
-      {/* The card pulled out of the box: one older card holding the whole recipe. */}
-      <div className="px-6 pt-2 pb-14 @3xl:px-8 print:p-0">
-        <article
-          data-turn="card"
-          className="card-stock stock-aged mx-auto max-w-[68rem] animate-fade-in px-9 pt-12 pb-16 shadow-card @3xl:px-14 print:bg-none print:p-0 print:shadow-none"
+    <>
+      <div ref={scrollRef} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 8)} className="scrollbar-quiet @container relative h-full overflow-y-auto print:h-auto print:overflow-visible">
+        <header
+          data-tauri-drag-region
+          className={cx(
+            "no-print sticky top-0 z-10 flex items-center gap-1 px-8 transition-colors duration-200",
+            isMac ? "h-16 pt-2" : "h-16",
+            isMac && alone && "pl-24",
+            // Cut from the same sheet as the page, so it doesn't show as a strip.
+            scrolled && "paper-sheet border-b border-(--sheet-border) [--sheet-size:100cqw_100vh]",
+          )}
         >
-          {kitchen && (
-            // Filled in by hand on the card's printed line, which runs as long as the name needs,
-            // across the card above the photo's column.
-            <p className="mb-[22px] flex w-fit max-w-full min-w-[min(100%,26rem)] items-baseline gap-3 border-b border-print-rule pb-0.5">
-              <span className="printed-label shrink-0 text-[11px]">From the kitchen of</span>
-              <span title={kitchen} className="selectable truncate font-hand text-[21px] text-hand-ink">
-                {kitchen}
-              </span>
-            </p>
-          )}
-          <section className="grid items-center gap-14 @5xl:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] print:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] print:gap-8">
-            <div className="min-w-0">
-              <h1 className="selectable font-hand text-[42px] leading-[1.5] text-balance text-hand-ink print:text-[26pt]">{recipe.title}</h1>
-              {recipe.description && (
-                <div className="mt-6">
-                  <Description text={recipe.description} />
-                </div>
-              )}
-              {stats.length > 0 && (
-                <dl
-                  className={cx(
-                    // A ruled line across the card.
-                    "mt-8 grid gap-y-4 border-y border-umber/18 py-4",
-                    stats.length > 3 ? "grid-cols-2 [&>*:nth-child(odd)]:border-l-0 [&>*:nth-child(odd)]:pl-0" : "auto-cols-fr grid-flow-col [&>*:first-child]:border-l-0 [&>*:first-child]:pl-0",
-                  )}
-                >
-                  {stats.map((s) => (
-                    <div key={s.label} className="min-w-0 border-l border-umber/14 px-5">
-                      <dt className="printed-label after:content-[':']">{s.label}</dt>
-                      <dd className="mt-1 font-serif text-xl leading-tight font-semibold text-ink tabular-nums">{s.value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              )}
-              <div className="no-print mt-8 flex flex-wrap items-center gap-4">
-                {hasSteps && (
-                  <Button variant="primary" size="lg" icon={<ChefHat className="size-5" />} onClick={startCooking}>
-                    Start cooking
-                  </Button>
-                )}
-              </div>
-            </div>
+          <Button variant="ghost" icon={<ArrowLeft className="size-[18px]" />} onClick={onBack} className="-ml-3">
+            All recipes
+          </Button>
+          <div className="flex-1" data-tauri-drag-region />
+          <IconButton label={recipe.favorite ? "Remove from favorites" : "Add to favorites"} onClick={toggleFavorite}>
+            <Heart className={cx("size-5", recipe.favorite && "text-tomato")} fill={recipe.favorite ? "currentColor" : "none"} />
+          </IconButton>
+          <IconButton label="Print" onClick={() => window.print()}>
+            <Printer className="size-5" />
+          </IconButton>
+          <IconButton label="Export to a file" onClick={() => onExport(recipe)}>
+            <FileOutput className="size-5" />
+          </IconButton>
+          <IconButton label="Delete recipe" onClick={() => setConfirmDelete(true)}>
+            <Trash2 className="size-5" />
+          </IconButton>
+          <Button icon={<Pencil className="size-4" />} onClick={onEdit} className="ml-2">
+            Edit
+          </Button>
+        </header>
 
-            {/* The photo, a print tucked in with the card: crisp white, just not a light source. */}
-            <figure className="mx-auto w-full max-w-md rotate-[1.4deg] rounded-[3px] bg-photo p-3 shadow-photo transition-[rotate] duration-500 ease-paper hover:rotate-0 @5xl:max-w-none print:max-w-none print:rotate-0 print:p-0">
-              <div data-turn="photo" className="overflow-hidden rounded-[2px]">
-                <RecipeImage file={recipe.image} title={recipe.title} className="aspect-[4/3] w-full" />
-              </div>
-            </figure>
-          </section>
-
-          <TagEditor tags={recipe.tags} allTags={allTags} onChange={setTags} busy={tagging} onAskAi={onChooseTags} />
-
-          {sheetSlot &&
-            createPortal(<IngredientsSheet sections={ingredients} servings={recipe.servings} checked={checked} />, sheetSlot)}
-
-          {/* On the card when the window's too narrow for the sheet, and always on paper:
-              the steps sit beside the list there, then take the full width below it. */}
-          <section className="flow-root print:mt-10">
-            <div className={cx("mb-12 print:float-left print:mr-8 print:mb-4 print:w-[38%]", !alone && "hidden print:block")}>
-              <IngredientsHeading servings={recipe.servings} />
-              <IngredientList sections={ingredients} checked={checked} />
-            </div>
-            <Steps sections={steps} current={currentStep} onSelect={setCurrentStep} />
-            <Tips sections={bucketSections(recipe.tips)} />
-          </section>
-
-          <div className={cx(!recipe.notes.trim() && "print:hidden")}>
-            <Notes recipe={recipe} onSave={(notes) => save({ notes })} />
-          </div>
-
-          {recipe.unused && (
-            <div className="no-print mx-auto mt-16 flex max-w-xl flex-col items-center gap-3 border-y border-print-rule px-6 py-[22px] text-center">
-              <p className="text-[16px] leading-relaxed text-ink-soft">
-                Recipe Box read this recipe from its web page and left a few of its lines out. If a step or ingredient is
-                missing or in the wrong place, you can fix it.
+        {/* The card pulled out of the box: one older card holding the whole recipe. */}
+        <div className="px-6 pt-2 pb-14 @3xl:px-8 print:p-0">
+          <article
+            data-turn="card"
+            className="card-stock stock-aged mx-auto max-w-[68rem] animate-fade-in px-9 pt-12 pb-16 shadow-card @3xl:px-14 print:bg-none print:p-0 print:shadow-none"
+          >
+            {kitchen && (
+              // Filled in by hand on the card's printed line, which runs as long as the name needs,
+              // across the card above the photo's column.
+              <p className="mb-[22px] flex w-fit max-w-full min-w-[min(100%,26rem)] items-baseline gap-3 border-b border-print-rule pb-0.5">
+                <span className="printed-label shrink-0 text-[11px]">From the kitchen of</span>
+                <span title={kitchen} className="selectable truncate font-hand text-[21px] text-hand-ink">
+                  {kitchen}
+                </span>
               </p>
-              <Button icon={<FileSearch className="size-4" />} onClick={onEdit}>
-                Fix the recipe
-              </Button>
-            </div>
-          )}
+            )}
+            <section className="grid items-center gap-14 @5xl:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] print:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] print:gap-8">
+              <div className="min-w-0">
+                <h1 className="selectable font-hand text-[42px] leading-[1.5] text-balance text-hand-ink print:text-[26pt]">{recipe.title}</h1>
+                {recipe.description && (
+                  <div className="mt-6">
+                    <Description text={recipe.description} />
+                  </div>
+                )}
+                {stats.length > 0 && (
+                  <dl
+                    className={cx(
+                      // A ruled line across the card.
+                      "mt-8 grid gap-y-4 border-y border-umber/18 py-4",
+                      stats.length > 3 ? "grid-cols-2 [&>*:nth-child(odd)]:border-l-0 [&>*:nth-child(odd)]:pl-0" : "auto-cols-fr grid-flow-col [&>*:first-child]:border-l-0 [&>*:first-child]:pl-0",
+                    )}
+                  >
+                    {stats.map((s) => (
+                      <div key={s.label} className="min-w-0 border-l border-umber/14 px-5">
+                        <dt className="printed-label after:content-[':']">{s.label}</dt>
+                        <dd className="mt-1 font-serif text-xl leading-tight font-semibold text-ink tabular-nums">{s.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                <div className="no-print mt-8 flex flex-wrap items-center gap-4">
+                  {hasSteps && (
+                    <Button variant="primary" size="lg" icon={<ChefHat className="size-5" />} onClick={startCooking}>
+                      Start cooking
+                    </Button>
+                  )}
+                </div>
+              </div>
 
-          {recipe.sourceUrl && (
-            <p className={cx("no-print text-center text-[15px]", recipe.unused ? "mt-8" : "mt-16")}>
-              <button
-                type="button"
-                onClick={() => openUrl(recipe.sourceUrl!)}
-                className="inline-flex items-center gap-1.5 font-semibold text-leaf hover:underline"
+              {/* The photo, a print tucked in with the card: crisp white, just not a light source. */}
+              <figure className="mx-auto w-full max-w-md rotate-[1.4deg] rounded-[3px] bg-photo p-3 shadow-photo transition-[rotate] duration-500 ease-paper hover:rotate-0 @5xl:max-w-none print:max-w-none print:rotate-0 print:p-0">
+                <div data-turn="photo" className="overflow-hidden rounded-[2px]">
+                  <RecipeImage file={recipe.image} title={recipe.title} className="aspect-[4/3] w-full" />
+                </div>
+              </figure>
+            </section>
+
+            <TagEditor tags={recipe.tags} allTags={allTags} onChange={setTags} busy={tagging} onAskAi={onChooseTags} />
+
+            {sheetSlot &&
+              createPortal(<IngredientsSheet sections={ingredients} servings={recipe.servings} checked={checked} />, sheetSlot)}
+
+            {/* On the card when the window's too narrow for the sheet, and always on paper:
+                the steps sit beside the list there, then take the full width below it. */}
+            <section className="flow-root print:mt-10">
+              <div className={cx("mb-12 print:float-left print:mr-8 print:mb-4 print:w-[38%]", !alone && "hidden print:block")}>
+                <IngredientsHeading servings={recipe.servings} />
+                <IngredientList sections={ingredients} checked={checked} />
+              </div>
+              <Steps sections={steps} current={currentStep} onSelect={setCurrentStep} />
+              <Tips sections={bucketSections(recipe.tips)} />
+            </section>
+
+            <div className={cx(!recipe.notes.trim() && "print:hidden")}>
+              <Notes recipe={recipe} onSave={(notes) => save({ notes })} />
+            </div>
+
+            {recipe.unused && (
+              <div className="no-print mx-auto mt-16 flex max-w-xl flex-col items-center gap-3 border-y border-print-rule px-6 py-[22px] text-center">
+                <p className="text-[16px] leading-relaxed text-ink-soft">
+                  Recipe Box read this recipe from its web page and left a few of its lines out. If a step or ingredient is
+                  missing or in the wrong place, you can fix it.
+                </p>
+                <Button icon={<FileSearch className="size-4" />} onClick={onEdit}>
+                  Fix the recipe
+                </Button>
+              </div>
+            )}
+
+            {recipe.sourceUrl && (
+              <p className={cx("no-print text-center text-[15px]", recipe.unused ? "mt-8" : "mt-16")}>
+                <button
+                  type="button"
+                  onClick={() => openUrl(recipe.sourceUrl!)}
+                  className="inline-flex items-center gap-1.5 font-semibold text-leaf hover:underline"
+                >
+                  See the original{recipe.sourceName ? ` on ${recipe.sourceName}` : ""}
+                  <ExternalLink className="size-3.5" />
+                </button>
+              </p>
+            )}
+          </article>
+        </div>
+
+        <Dialog
+          open={confirmDelete}
+          onClose={() => setConfirmDelete(false)}
+          title="Delete this recipe?"
+          footer={
+            <>
+              <Button onClick={() => setConfirmDelete(false)}>Keep it</Button>
+              <Button
+                variant="danger"
+                onClick={async () => {
+                  await api.deleteRecipe(recipe.id);
+                  setConfirmDelete(false);
+                  onDeleted();
+                }}
               >
-                See the original{recipe.sourceName ? ` on ${recipe.sourceName}` : ""}
-                <ExternalLink className="size-3.5" />
-              </button>
-            </p>
-          )}
-        </article>
+                Delete
+              </Button>
+            </>
+          }
+        >
+          <p className="text-[16px] leading-relaxed text-ink-soft">
+            “{recipe.title}” will be removed from your recipe box, along with your notes. You can always save it again
+            from the original website.
+          </p>
+        </Dialog>
       </div>
 
+      {/* Outside the scroller: older WebKit, still on some Macs, places what's `fixed` inside a
+          size container against that container rather than the window. */}
       {cooking && (
         <CookingMode recipe={recipe} checked={checked} step={currentStep ?? 0} onStep={setCurrentStep} onClose={stopCooking} />
       )}
-
-      <Dialog
-        open={confirmDelete}
-        onClose={() => setConfirmDelete(false)}
-        title="Delete this recipe?"
-        footer={
-          <>
-            <Button onClick={() => setConfirmDelete(false)}>Keep it</Button>
-            <Button
-              variant="danger"
-              onClick={async () => {
-                await api.deleteRecipe(recipe.id);
-                setConfirmDelete(false);
-                onDeleted();
-              }}
-            >
-              Delete
-            </Button>
-          </>
-        }
-      >
-        <p className="text-[16px] leading-relaxed text-ink-soft">
-          “{recipe.title}” will be removed from your recipe box, along with your notes. You can always save it again
-          from the original website.
-        </p>
-      </Dialog>
-    </div>
+    </>
   );
 }
