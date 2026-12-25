@@ -5,6 +5,7 @@ import type { RecipeSummary } from "../lib/types";
 import type { Updates } from "../lib/updates";
 import type { Filters } from "../state";
 import { CATEGORY_ICONS, cx, isMac, Sprig } from "./ui";
+import { OpenRecipesList, type OpenRecipesProps } from "./OpenRecipesList";
 import { UpdateNotice } from "./UpdateNotice";
 
 const TIME_OPTIONS: { label: string; minutes: number | null }[] = [
@@ -82,6 +83,7 @@ export function Sidebar({
   onManageTags,
   onSettings,
   updates,
+  openList,
   sheetRef,
   onClose,
 }: {
@@ -93,6 +95,8 @@ export function Sidebar({
   onManageTags: () => void;
   onSettings: () => void;
   updates: Updates;
+  /** The recipes she has open, when there are any to go to. */
+  openList: OpenRecipesProps | null;
   /** On a recipe page, the sidebar holds the recipe's ingredients instead of the index. */
   sheetRef?: (el: HTMLDivElement | null) => void;
   /** Drawn out over a narrow window, the index puts itself away from its own corner. */
@@ -162,11 +166,15 @@ export function Sidebar({
       </div>
 
       {sheetRef ? (
-        // The recipe's ingredients, on a sheet laid on the tin beside the card.
-        <div ref={sheetRef} className="flex min-h-0 flex-1 flex-col px-5 pb-6" />
+        // The recipe's ingredients, on a sheet laid on the tin beside the card. With recipes
+        // open above it, a long sheet gives up its height first, but keeps a good part of it.
+        <div className="flex min-h-0 flex-1 flex-col">
+          {openList && <OpenRecipesList {...openList} on="tin" className="mx-5 mb-5" />}
+          <div ref={sheetRef} className={cx("flex flex-col px-5 pb-6", openList ? "min-h-[min(22rem,55%)] flex-[1_99999_auto]" : "min-h-0 flex-1")} />
+        </div>
       ) : (
-        <nav className="scrollbar-spine flex-1 overflow-y-auto px-4 pb-6">
-          <div className="space-y-1">
+        <>
+          <div className="shrink-0 space-y-1 px-4">
             <SpineLink
               icon={<BookOpen className="size-[18px]" />}
               label="All recipes"
@@ -182,112 +190,114 @@ export function Sidebar({
               onClick={() => set({ favorites: true })}
             />
           </div>
+          {openList && <OpenRecipesList {...openList} on="tin" className="mx-4 mt-7" />}
+          <nav className="scrollbar-spine min-h-[min(15rem,40%)] flex-[1_99999_auto] overflow-y-auto px-4 pb-6">
+            <h3 className="mt-8 mb-2.5 px-3 text-[11px] font-bold tracking-[0.16em] text-cream-soft uppercase">Ready in</h3>
+            <div className="flex rounded bg-black/16 p-1" role="radiogroup" aria-label="Ready in">
+              {TIME_OPTIONS.map((o) => {
+                const active = filters.maxMinutes === o.minutes;
+                return (
+                  <button
+                    key={o.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => set({ maxMinutes: o.minutes })}
+                    className={cx(
+                      "h-8 flex-1 rounded-[3px] text-[13px] font-medium transition-colors duration-150",
+                      active ? LABEL : "text-cream/75 hover:text-cream",
+                    )}
+                  >
+                    {o.label}
+                  </button>
+                );
+              })}
+            </div>
 
-          <h3 className="mt-8 mb-2.5 px-3 text-[11px] font-bold tracking-[0.16em] text-cream-soft uppercase">Ready in</h3>
-          <div className="flex rounded bg-black/16 p-1" role="radiogroup" aria-label="Ready in">
-            {TIME_OPTIONS.map((o) => {
-              const active = filters.maxMinutes === o.minutes;
+            <div className="mt-8 mb-1 flex items-center justify-between px-3">
+              <h3 className="text-[11px] font-bold tracking-[0.16em] text-cream-soft uppercase">Tags</h3>
+              <button type="button" onClick={onManageTags} className="text-xs font-semibold text-cream-soft hover:text-cream">
+                Organize
+              </button>
+            </div>
+            {groups.length > 0 && <p className="px-3 pb-1 text-xs text-cream-soft/80">Click a tag to show only those recipes, again to hide them.</p>}
+            {groups.length === 0 && (
+              <p className="flex items-start gap-2 px-3 pt-2 text-sm leading-relaxed text-cream-soft">
+                <Sprout className="mt-0.5 size-4 shrink-0" />
+                {narrowed ? "No tags match these filters." : "Tags appear here as recipes are added."}
+              </p>
+            )}
+            {groups.map(([category, list]) => {
+              const open = openCategories.has(category);
+              // Ranked by how many recipes use each tag overall, so filtering doesn't reshuffle them.
+              const few = fewOf(list, (t) => filters.tags.includes(t.name) || filters.excludedTags.includes(t.name));
+              const more = expanded.has(category);
+              const shown = more ? list : few;
               return (
-                <button
-                  key={o.label}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => set({ maxMinutes: o.minutes })}
-                  className={cx(
-                    "h-8 flex-1 rounded-[3px] text-[13px] font-medium transition-colors duration-150",
-                    active ? LABEL : "text-cream/75 hover:text-cream",
+                <section key={category} className="border-b border-spine-line py-1 last:border-0">
+                  <button
+                    type="button"
+                    onClick={() => toggleCategory(category)}
+                    aria-expanded={open}
+                    className="flex h-10 w-full items-center gap-2.5 rounded px-3 text-[15px] font-semibold text-cream/90 hover:text-cream"
+                  >
+                    <span className="text-cream-soft">{CATEGORY_ICONS[category]}</span>
+                    <span className="flex-1 text-left">{category}</span>
+                    <ChevronDown className={cx("size-4 text-cream-soft transition-transform duration-200", !open && "-rotate-90")} />
+                  </button>
+                  {open && (
+                    <div className="flex animate-fade-in flex-wrap gap-x-1 gap-y-0.5 px-1 pt-0.5 pb-3">
+                      {shown.map((t) => {
+                        const selected = filters.tags.includes(t.name);
+                        const hidden = filters.excludedTags.includes(t.name);
+                        return (
+                          <button
+                            key={t.name}
+                            type="button"
+                            onClick={() => cycleTag(t.name)}
+                            aria-label={hidden ? `${t.name}, hidden` : selected ? `${t.name}, showing only these` : t.name}
+                            title={hidden ? "Hidden. Click to stop hiding." : selected ? "Click again to hide these recipes" : undefined}
+                            // An index of plain words: a chosen tag gets a label, and a hidden one is struck through.
+                            className={cx(
+                              "inline-flex h-7 items-center gap-1.5 rounded-[3px] px-2 text-sm transition-colors duration-150",
+                              selected && LABEL,
+                              hidden && "text-[#ffd2c0] hover:bg-white/8",
+                              !selected && !hidden && "text-cream/90 hover:bg-white/8",
+                            )}
+                          >
+                            {hidden && <EyeOff className="size-3.5 shrink-0" />}
+                            <span className="relative">
+                              {t.name}
+                              <span
+                                aria-hidden
+                                className={cx(
+                                  "absolute inset-x-[-1px] top-[55%] h-px origin-left bg-current opacity-70 transition-transform duration-300 ease-paper",
+                                  hidden ? "scale-x-100" : "scale-x-0",
+                                )}
+                              />
+                            </span>
+                            <span className={cx("text-xs tabular-nums", selected ? "text-label-ink/55" : "text-cream-soft/70")}>{t.count}</span>
+                          </button>
+                        );
+                      })}
+                      {few.length < list.length && (
+                        <button
+                          type="button"
+                          onClick={() => toggleExpanded(category)}
+                          aria-expanded={more}
+                          className="inline-flex h-7 items-center gap-1 rounded-[3px] px-2 text-sm text-cream-soft transition-colors duration-150 hover:bg-white/8 hover:text-cream"
+                        >
+                          {more ? "Fewer" : `${list.length - few.length} more`}
+                          <ChevronDown className={cx("size-3.5 transition-transform duration-200", more && "rotate-180")} />
+                        </button>
+                      )}
+                    </div>
                   )}
-                >
-                  {o.label}
-                </button>
+                </section>
               );
             })}
-          </div>
-
-          <div className="mt-8 mb-1 flex items-center justify-between px-3">
-            <h3 className="text-[11px] font-bold tracking-[0.16em] text-cream-soft uppercase">Tags</h3>
-            <button type="button" onClick={onManageTags} className="text-xs font-semibold text-cream-soft hover:text-cream">
-              Organize
-            </button>
-          </div>
-          {groups.length > 0 && <p className="px-3 pb-1 text-xs text-cream-soft/80">Click a tag to show only those recipes, again to hide them.</p>}
-          {groups.length === 0 && (
-            <p className="flex items-start gap-2 px-3 pt-2 text-sm leading-relaxed text-cream-soft">
-              <Sprout className="mt-0.5 size-4 shrink-0" />
-              {narrowed ? "No tags match these filters." : "Tags appear here as recipes are added."}
-            </p>
-          )}
-          {groups.map(([category, list]) => {
-            const open = openCategories.has(category);
-            // Ranked by how many recipes use each tag overall, so filtering doesn't reshuffle them.
-            const few = fewOf(list, (t) => filters.tags.includes(t.name) || filters.excludedTags.includes(t.name));
-            const more = expanded.has(category);
-            const shown = more ? list : few;
-            return (
-              <section key={category} className="border-b border-spine-line py-1 last:border-0">
-                <button
-                  type="button"
-                  onClick={() => toggleCategory(category)}
-                  aria-expanded={open}
-                  className="flex h-10 w-full items-center gap-2.5 rounded px-3 text-[15px] font-semibold text-cream/90 hover:text-cream"
-                >
-                  <span className="text-cream-soft">{CATEGORY_ICONS[category]}</span>
-                  <span className="flex-1 text-left">{category}</span>
-                  <ChevronDown className={cx("size-4 text-cream-soft transition-transform duration-200", !open && "-rotate-90")} />
-                </button>
-                {open && (
-                  <div className="flex animate-fade-in flex-wrap gap-x-1 gap-y-0.5 px-1 pt-0.5 pb-3">
-                    {shown.map((t) => {
-                      const selected = filters.tags.includes(t.name);
-                      const hidden = filters.excludedTags.includes(t.name);
-                      return (
-                        <button
-                          key={t.name}
-                          type="button"
-                          onClick={() => cycleTag(t.name)}
-                          aria-label={hidden ? `${t.name}, hidden` : selected ? `${t.name}, showing only these` : t.name}
-                          title={hidden ? "Hidden. Click to stop hiding." : selected ? "Click again to hide these recipes" : undefined}
-                          // An index of plain words: a chosen tag gets a label, and a hidden one is struck through.
-                          className={cx(
-                            "inline-flex h-7 items-center gap-1.5 rounded-[3px] px-2 text-sm transition-colors duration-150",
-                            selected && LABEL,
-                            hidden && "text-[#ffd2c0] hover:bg-white/8",
-                            !selected && !hidden && "text-cream/90 hover:bg-white/8",
-                          )}
-                        >
-                          {hidden && <EyeOff className="size-3.5 shrink-0" />}
-                          <span className="relative">
-                            {t.name}
-                            <span
-                              aria-hidden
-                              className={cx(
-                                "absolute inset-x-[-1px] top-[55%] h-px origin-left bg-current opacity-70 transition-transform duration-300 ease-paper",
-                                hidden ? "scale-x-100" : "scale-x-0",
-                              )}
-                            />
-                          </span>
-                          <span className={cx("text-xs tabular-nums", selected ? "text-label-ink/55" : "text-cream-soft/70")}>{t.count}</span>
-                        </button>
-                      );
-                    })}
-                    {few.length < list.length && (
-                      <button
-                        type="button"
-                        onClick={() => toggleExpanded(category)}
-                        aria-expanded={more}
-                        className="inline-flex h-7 items-center gap-1 rounded-[3px] px-2 text-sm text-cream-soft transition-colors duration-150 hover:bg-white/8 hover:text-cream"
-                      >
-                        {more ? "Fewer" : `${list.length - few.length} more`}
-                        <ChevronDown className={cx("size-3.5 transition-transform duration-200", more && "rotate-180")} />
-                      </button>
-                    )}
-                  </div>
-                )}
-              </section>
-            );
-          })}
-        </nav>
+          </nav>
+        </>
       )}
 
       <div className="border-t border-spine-line p-4">

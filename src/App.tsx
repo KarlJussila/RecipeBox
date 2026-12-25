@@ -6,6 +6,7 @@ import { AddRecipeDialog, looksLikeUrl } from "./components/AddRecipeDialog";
 import { ManageTagsDialog } from "./components/ManageTagsDialog";
 import { RecipeEditor } from "./components/RecipeEditor";
 import { LibraryView } from "./components/LibraryView";
+import type { OpenRecipesProps } from "./components/OpenRecipesList";
 import { RecipePicker, type Pick } from "./components/RecipePicker";
 import { RecipeView } from "./components/RecipeView";
 import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
@@ -15,6 +16,7 @@ import { api, type AiSettings, type Settings } from "./lib/api";
 import { importHtml, importUrl, tagRecipe, type ImportResult } from "./lib/importer";
 import { activeModel } from "./lib/llm";
 import { turnPage } from "./lib/motion";
+import { nextTo, openRecipes, useOpenRecipes } from "./lib/openRecipes";
 import { chooseRecipeFile, countRecipes, exportRecipes } from "./lib/recipeFiles";
 import { RETRY_MAX_MS, tagQueue, tagsAtOnce } from "./lib/tagQueue";
 import { useUpdates } from "./lib/updates";
@@ -22,7 +24,7 @@ import { INDEX_QUERY, SHEET_QUERY, useMedia } from "./lib/useMedia";
 import type { Recipe, RecipeSummary } from "./lib/types";
 import { allTagCounts, NO_FILTERS, useFilteredRecipes, useLibrary, type Filters } from "./state";
 
-type View = { name: "list" } | { name: "recipe"; id: string } | { name: "edit"; id: string | null; from: View };
+type View = { name: "list" } | { name: "recipe"; id: string; cooking?: boolean } | { name: "edit"; id: string | null; from: View };
 
 /** The AI settings when recipes are to be tagged on their own, or null. */
 function autoTagging(settings: Settings | null): AiSettings | null {
@@ -33,7 +35,11 @@ function autoTagging(settings: Settings | null): AiSettings | null {
 export default function App() {
   const toast = useToast();
   const { recipes, tags, reload, patch } = useLibrary();
-  const [view, setView] = useState<View>({ name: "list" });
+  // It opens where she left off.
+  const [view, setView] = useState<View>(() => {
+    const id = openRecipes.get().showing;
+    return id ? { name: "recipe", id } : { name: "list" };
+  });
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   /** Null until read from disk, so nothing is tagged before the cook's choices are known. */
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -65,6 +71,14 @@ export default function App() {
   }, [tucked]);
 
   const updates = useUpdates(view.name === "list" && !addOpen);
+
+  useLayoutEffect(() => openRecipes.show(view.name === "list" ? null : view.id), [view]);
+  // The recipe she left off at may have gone since, as when a backup was restored.
+  const loaded = recipes !== null;
+  useLayoutEffect(() => {
+    if (loaded && view.name === "recipe" && !recipes.some((r) => r.id === view.id)) setView({ name: "list" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -334,16 +348,51 @@ export default function App() {
   const openRecipe = async (id: string) => {
     lastOpened.current = id;
     const recipe = await api.getRecipe(id);
-    turnPage(tileFor(id), true, () => {
+    // She's clicked another since.
+    if (lastOpened.current !== id) return;
+    const show = () => {
       setPreloaded(recipe);
-      setView({ name: "recipe", id });
-    });
+      // Going between recipes while cooking stays in cooking mode.
+      setView((from) => ({ name: "recipe", id, cooking: from.name === "recipe" && from.cooking }));
+    };
+    if (view.name === "list") turnPage(tileFor(id), true, show);
+    else show();
   };
   const backToList = () => turnPage(tileFor(lastOpened.current), false, () => setView({ name: "list" }));
 
   useEffect(() => {
     if (view.name === "recipe") lastOpened.current = view.id;
   }, [view]);
+
+  // ---- Open recipes --------------------------------------------------------
+  const open = useOpenRecipes();
+  const current = view.name === "recipe" ? view.id : null;
+  const opened = open.ids.flatMap((id) => library.find((r) => r.id === id) ?? []);
+  const closeRecipe = (id: string) => {
+    const next = nextTo(opened.map((r) => r.id), id);
+    openRecipes.close([id]);
+    if (id !== current) return;
+    if (next) void openRecipe(next);
+    else backToList();
+  };
+  const closeAllRecipes = () => {
+    const undo = openRecipes.snapshot();
+    openRecipes.close(open.ids);
+    if (current) backToList();
+    toast({ message: `Closed ${countRecipes(opened.length)}`, tone: "info", action: { label: "Undo", run: undo } });
+  };
+  /** Null when there's nothing to go to but the recipe already on screen. */
+  const openList: OpenRecipesProps | null = opened.some((r) => r.id !== current)
+    ? {
+        recipes: opened,
+        current,
+        folded: open.folded,
+        onFold: openRecipes.fold,
+        onOpen: (id) => void openRecipe(id),
+        onClose: closeRecipe,
+        onCloseAll: closeAllRecipes,
+      }
+    : null;
 
   const changeFilters = (f: Filters) => {
     setFilters(f);
@@ -394,6 +443,7 @@ export default function App() {
       onManageTags={() => setTagsOpen(true)}
       onSettings={() => setSettingsTab("ai")}
       updates={updates}
+      openList={view.name === "edit" ? null : openList}
       sheetRef={sheetRef}
       onClose={onClose}
     />
@@ -446,6 +496,7 @@ export default function App() {
             <div data-paper className="paper-sheet absolute inset-0" />
             {view.name === "recipe" && (
               <RecipeView
+                key={view.id}
                 id={view.id}
                 initial={preloaded}
                 refreshKey={refreshKey}
@@ -454,10 +505,14 @@ export default function App() {
                 onChooseTags={activeModel(settings?.ai) ? () => queue.ask(view.id) : undefined}
                 sheetSlot={sheetMode ? sheetSlot : null}
                 alone={alone}
+                openList={openList}
+                cooking={Boolean(view.cooking)}
+                onCooking={(cooking) => setView({ ...view, cooking })}
                 onBack={backToList}
                 onEdit={() => setView({ name: "edit", id: view.id, from: view })}
                 onExport={(recipe) => void exportToFile([recipe])}
                 onDeleted={async () => {
+                  openRecipes.close([view.id]);
                   await reload();
                   backToList();
                 }}

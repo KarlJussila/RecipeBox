@@ -21,6 +21,11 @@ to cross it off. Use the **+** tab to add a tag or create one of your own.
 
 ![A galette recipe with its ingredients and tags](docs/screenshots/recipe.webp)
 
+Making a few things at once? Every recipe you open is added to **Open recipes**
+in the sidebar. Click one to switch to it, even while cooking. Each keeps your
+place and the ingredients you’ve crossed off, and they’re still there after you
+quit the app. Click **×** to close one, or click **Open recipes** to fold the list away.
+
 Click **Start cooking** to see one step at a time in large type. The ingredients
 stay in view, including the ones you’ve crossed off. Use the arrow keys to move
 between steps and **Esc** to return to the recipe.

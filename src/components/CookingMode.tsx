@@ -2,6 +2,8 @@ import { ArrowLeft, ArrowRight, X } from "lucide-react";
 import { useEffect } from "react";
 import type { Recipe } from "../lib/types";
 import { bucketSections } from "../lib/buckets";
+import { lineKeys } from "../lib/openRecipes";
+import { OpenRecipesList, type OpenRecipesProps } from "./OpenRecipesList";
 import { IngredientText, type Checked } from "./RecipeView";
 import { Button, cx, Eyebrow, IconButton, PrintedHeading } from "./ui";
 
@@ -24,6 +26,8 @@ export function CookingMode({
   step: wanted,
   onStep,
   onClose,
+  openList,
+  still,
 }: {
   recipe: Recipe;
   checked: Checked;
@@ -31,7 +35,13 @@ export function CookingMode({
   step: number;
   onStep: (step: number) => void;
   onClose: () => void;
+  /** The recipes she has open, when there are others to go to. */
+  openList: OpenRecipesProps | null;
+  /** Already up for another recipe, so it doesn't fade in again. */
+  still: boolean;
 }) {
+  const ingredients = bucketSections(recipe.ingredients);
+  const keys = lineKeys(ingredients);
   // Each heading's steps are a part, numbered on their own, like on the page.
   const parts = bucketSections(recipe.instructions, true).filter((s) => s.items.length > 0);
   const steps = parts.flatMap((s) => s.items.map((text, i) => ({ heading: s.heading, text, number: i + 1, of: s.items.length })));
@@ -65,39 +75,42 @@ export function CookingMode({
 
   return (
     // The card propped up on the counter: the list on a plain card beside the step in hand.
-    <div className="paper-sheet fixed inset-0 z-40 flex animate-fade-in" role="dialog" aria-modal="true" aria-label={`Cooking ${recipe.title}`}>
-      <aside className="card-stock scrollbar-quiet z-[1] flex w-[22rem] shrink-0 flex-col overflow-y-auto rounded-none px-7 pt-14 pb-8 shadow-card">
-        <Eyebrow>You’ll need</Eyebrow>
-        <h2 className="mt-2 font-hand text-[26px] leading-[1.5] text-hand-ink">{recipe.title}</h2>
-        <div className="mt-6 space-y-5">
-          {bucketSections(recipe.ingredients).map((section, si) => (
-            <div key={si}>
-              {section.heading && (
-                <PrintedHeading as="p" faint className="mb-1 pt-2">
-                  {section.heading}
-                </PrintedHeading>
-              )}
-              <ul className="space-y-1">
-                {section.items.map((item, i) => {
-                  const key = `${si}-${i}`;
-                  const done = checked.has(key);
-                  return (
-                    <li key={key}>
-                      <button
-                        type="button"
-                        onClick={() => checked.toggle(key)}
-                        className={cx("-mx-2 w-full rounded-[3px] px-2 py-1.5 text-left text-[16px] leading-snug transition-colors duration-200 hover:bg-umber/5", done ? "text-ink-faint" : "text-ink-soft")}
-                      >
-                        <span data-struck={done || undefined} className="pen-strike">
-                          <IngredientText line={item} />
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
+    <div className={cx("paper-sheet fixed inset-0 z-40 flex", !still && "animate-fade-in")} role="dialog" aria-modal="true" aria-label={`Cooking ${recipe.title}`}>
+      <aside className="card-stock z-[1] flex w-[22rem] shrink-0 flex-col rounded-none shadow-card">
+        {openList && <OpenRecipesList {...openList} on="card" className="mx-4 mt-12 mb-4" />}
+        <div className={cx("scrollbar-quiet overflow-y-auto px-7 pb-8", openList ? "min-h-[min(24rem,55%)] flex-[1_99999_auto] border-t border-print-rule pt-6" : "flex-1 pt-14")}>
+          <Eyebrow>You’ll need</Eyebrow>
+          <h2 className="mt-2 font-hand text-[26px] leading-[1.5] text-hand-ink">{recipe.title}</h2>
+          <div className="mt-6 space-y-5">
+            {ingredients.map((section, si) => (
+              <div key={si}>
+                {section.heading && (
+                  <PrintedHeading as="p" faint className="mb-1 pt-2">
+                    {section.heading}
+                  </PrintedHeading>
+                )}
+                <ul className="space-y-1">
+                  {section.items.map((item, i) => {
+                    const key = keys[si][i];
+                    const done = checked.has(key);
+                    return (
+                      <li key={key}>
+                        <button
+                          type="button"
+                          onClick={() => checked.toggle(key)}
+                          className={cx("-mx-2 w-full rounded-[3px] px-2 py-1.5 text-left text-[16px] leading-snug transition-colors duration-200 hover:bg-umber/5", done ? "text-ink-faint" : "text-ink-soft")}
+                        >
+                          <span data-struck={done || undefined} className="pen-strike">
+                            <IngredientText line={item} />
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
         </div>
       </aside>
 

@@ -1,14 +1,16 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, ChefHat, ExternalLink, FileOutput, FileSearch, Heart, Pencil, Printer, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ChefHat, ChevronDown, ExternalLink, FileOutput, FileSearch, Heart, Pencil, Printer, Trash2 } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { bucketSections } from "../lib/buckets";
 import { formatMinutes } from "../lib/extract/duration";
 import { splitAmount } from "../lib/ingredients";
+import { lineKeys, openRecipes } from "../lib/openRecipes";
 import type { Tag } from "../lib/tags";
 import type { Recipe, Section } from "../lib/types";
 import { CookingMode } from "./CookingMode";
+import { OpenRecipesList, type OpenRecipesProps } from "./OpenRecipesList";
 import { RecipeImage } from "./RecipeImage";
 import { TagEditor } from "./TagEditor";
 import { Button, cx, Dialog, IconButton, isMac, PrintedHeading, useToast } from "./ui";
@@ -43,6 +45,7 @@ export type Checked = { has: (key: string) => boolean; toggle: (key: string) => 
 /** The list she checks off as she gathers things, crossed off the same way wherever it shows. */
 function IngredientList({ sections, checked, small }: { sections: Section[]; checked: Checked; small?: boolean }) {
   if (sections.length === 0) return <p className="text-ink-faint">No ingredients listed.</p>;
+  const keys = lineKeys(sections);
   return (
     <div className="space-y-5">
       {sections.map((section, si) => (
@@ -55,11 +58,12 @@ function IngredientList({ sections, checked, small }: { sections: Section[]; che
           )}
           <ul className="divide-y divide-leaf/12 print:divide-black/15">
             {section.items.map((item, i) => {
-              const key = `${si}-${i}`;
+              const key = keys[si][i];
               const done = checked.has(key);
               return (
                 <li key={key} className="break-inside-avoid">
-                  <label className={cx("group flex cursor-pointer items-start gap-3 print:py-1.5", small ? "py-2" : "py-2.5")}>
+                  {/* `relative` holds the hidden checkbox on its own line; it would otherwise stretch the sidebar. */}
+                  <label className={cx("group relative flex cursor-pointer items-start gap-3 print:py-1.5", small ? "py-2" : "py-2.5")}>
                     <input type="checkbox" checked={done} onChange={() => checked.toggle(key)} className="peer sr-only" />
                     <span
                       aria-hidden
@@ -258,6 +262,41 @@ function Notes({ recipe, onSave }: { recipe: Recipe; onSave: (notes: string) => 
   );
 }
 
+/** The recipes she has open, behind a button for when there's no sidebar to list them in. */
+function OpenRecipesMenu(props: OpenRecipesProps) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+      ref.current?.querySelector("button")?.focus();
+    };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <Button variant="ghost" onClick={() => setOpen(!open)} aria-expanded={open}>
+        Open recipes
+        <ChevronDown className={cx("size-4 transition-transform duration-200", open && "rotate-180")} />
+      </Button>
+      {open && (
+        <div className="card-stock absolute top-full left-0 mt-1 flex max-h-[60vh] w-80 animate-fade-in flex-col px-3 pt-4 pb-3 shadow-card-lift">
+          <OpenRecipesList {...props} on="card" menu />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function RecipeView({
   id,
   initial,
@@ -267,6 +306,9 @@ export function RecipeView({
   onChooseTags,
   sheetSlot,
   alone,
+  openList,
+  cooking,
+  onCooking,
   onBack,
   onEdit,
   onExport,
@@ -286,6 +328,10 @@ export function RecipeView({
   sheetSlot: HTMLElement | null;
   /** No sidebar beside the page: the ingredients go on the card, and the header clears the macOS window buttons. */
   alone: boolean;
+  /** The recipes she has open, when there are others to go to. */
+  openList: OpenRecipesProps | null;
+  cooking: boolean;
+  onCooking: (cooking: boolean) => void;
   onBack: () => void;
   /** Opens the editor, on the page the recipe came from when `page` is set. */
   onEdit: () => void;
@@ -295,13 +341,13 @@ export function RecipeView({
 }) {
   const [recipe, setRecipe] = useState<Recipe | null | undefined>(initial?.id === id ? initial : undefined);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [cooking, setCooking] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const toast = useToast();
   const print = () => api.print().catch((e) => toast({ message: `Couldn’t print: ${e}`, tone: "error" }));
   // Lifted here so the sheet, the card's copy, and the printout agree.
-  const [checkedKeys, setCheckedKeys] = useState<Set<string>>(new Set());
+  const [checkedKeys, setCheckedKeys] = useState(() => new Set(openRecipes.place(id).checked));
+  useEffect(() => openRecipes.keepPlace(id, { checked: [...checkedKeys] }), [id, checkedKeys]);
   const checked: Checked = {
     has: (key) => checkedKeys.has(key),
     toggle: (key) =>
@@ -313,16 +359,10 @@ export function RecipeView({
       }),
   };
   // The step she's on, across the whole recipe, kept with the page and cooking mode alike.
-  const [currentStep, setCurrentStep] = useState<number | null>(null);
-  useEffect(() => {
-    setCheckedKeys(new Set());
-    setCurrentStep(null);
-  }, [id]);
-  const startCooking = () => {
-    setCurrentStep((step) => step ?? 0);
-    setCooking(true);
-  };
-  const stopCooking = () => setCooking(false);
+  const [stepKey, setStepKey] = useState(() => openRecipes.place(id).step);
+  useEffect(() => openRecipes.keepPlace(id, { step: stepKey }), [id, stepKey]);
+  // Come to from another recipe's cooking mode, this one's is already up.
+  const [cameCooking] = useState(cooking);
 
   useEffect(() => {
     let cancelled = false;
@@ -332,9 +372,10 @@ export function RecipeView({
     };
   }, [id, refreshKey]);
 
-  useEffect(() => {
-    scrollRef.current?.scrollTo(0, 0);
-  }, [id]);
+  const ready = Boolean(recipe);
+  useLayoutEffect(() => {
+    if (ready) scrollRef.current?.scrollTo(0, openRecipes.place(id).scroll);
+  }, [id, ready]);
 
   if (recipe === undefined) return null;
   if (recipe === null) {
@@ -371,13 +412,26 @@ export function RecipeView({
   const kitchen = [recipe.sourceName, recipe.author && (recipe.sourceName ? `by ${recipe.author}` : recipe.author)].filter(Boolean).join(", ");
   const ingredients = bucketSections(recipe.ingredients);
   const steps = bucketSections(recipe.instructions, true);
-  const hasSteps = steps.length > 0;
+  const stepKeys = lineKeys(steps).flat();
+  const hasSteps = stepKeys.length > 0;
+  const stepAt = stepKey === null ? -1 : stepKeys.indexOf(stepKey);
+  const currentStep = stepAt < 0 ? null : stepAt;
+  const setCurrentStep = (step: number | null) => setStepKey(step === null ? null : stepKeys[step]);
+  const startCooking = () => {
+    setCurrentStep(currentStep ?? 0);
+    onCooking(true);
+  };
 
-  // `relative` keeps the ingredients' visually hidden checkboxes positioned inside this
-  // scroller; otherwise they hang off the page body and the whole window scrolls.
   return (
     <>
-      <div ref={scrollRef} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 8)} className="scrollbar-quiet @container relative h-full overflow-y-auto print:h-auto print:overflow-visible">
+      <div
+        ref={scrollRef}
+        onScroll={(e) => {
+          setScrolled(e.currentTarget.scrollTop > 8);
+          openRecipes.keepPlace(id, { scroll: e.currentTarget.scrollTop });
+        }}
+        className="scrollbar-quiet @container relative h-full overflow-y-auto print:h-auto print:overflow-visible"
+      >
         <header
           data-tauri-drag-region
           className={cx(
@@ -391,6 +445,7 @@ export function RecipeView({
           <Button variant="ghost" icon={<ArrowLeft className="size-[18px]" />} onClick={onBack} className="-ml-3">
             All recipes
           </Button>
+          {alone && openList && <OpenRecipesMenu {...openList} />}
           <div className="flex-1" data-tauri-drag-region />
           <IconButton label={recipe.favorite ? "Remove from favorites" : "Add to favorites"} onClick={toggleFavorite}>
             <Heart className={cx("size-5", recipe.favorite && "text-tomato")} fill={recipe.favorite ? "currentColor" : "none"} />
@@ -542,8 +597,16 @@ export function RecipeView({
 
       {/* Outside the scroller: older WebKit, still on some Macs, places what's `fixed` inside a
           size container against that container rather than the window. */}
-      {cooking && (
-        <CookingMode recipe={recipe} checked={checked} step={currentStep ?? 0} onStep={setCurrentStep} onClose={stopCooking} />
+      {cooking && hasSteps && (
+        <CookingMode
+          recipe={recipe}
+          checked={checked}
+          step={currentStep ?? 0}
+          onStep={setCurrentStep}
+          onClose={() => onCooking(false)}
+          openList={openList}
+          still={cameCooking}
+        />
       )}
     </>
   );
