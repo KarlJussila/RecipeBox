@@ -278,18 +278,22 @@ export function RecipeBoard({
           sheetSlot,
         )}
 
-      <DragOverlay dropAnimation={{ duration: 220, easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" }}>
-        {dragging && (
-          <div className={cx(LOOK[dragging.bucket].row, "card-stock mx-0 rotate-[0.8deg] cursor-grabbing shadow-card-lift")}>
-            <RowContent item={dragging.item} bucket={dragging.bucket} number={dragging.number} />
-            {dragging.list.map((item) => (
-              <div key={item.id} className="pt-2">
-                <RowContent item={item} bucket={dragging.bucket} number={null} listed />
-              </div>
-            ))}
-          </div>
-        )}
-      </DragOverlay>
+      {/* On the body, so it follows the pointer in older WebKit too (see cooking mode in RecipeView). */}
+      {createPortal(
+        <DragOverlay dropAnimation={{ duration: 220, easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" }}>
+          {dragging && (
+            <div className={cx(LOOK[dragging.bucket].row, "card-stock stock-aged mx-0 rotate-[0.8deg] cursor-grabbing shadow-card-lift")}>
+              <RowContent item={dragging.item} bucket={dragging.bucket} number={dragging.number} />
+              {dragging.list.map((item) => (
+                <div key={item.id} className="pt-2">
+                  <RowContent item={item} bucket={dragging.bucket} number={null} listed />
+                </div>
+              ))}
+            </div>
+          )}
+        </DragOverlay>,
+        document.body,
+      )}
 
       {open && anchor && (
         <ItemMenu
