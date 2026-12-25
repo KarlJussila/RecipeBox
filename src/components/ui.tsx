@@ -443,14 +443,24 @@ export function Spinner({ className }: { className?: string }) {
   );
 }
 
+/** The sprig's outline, in a 32 by 32 square. */
+export const SPRIG = {
+  stem: "M14.73 28.83 C14.81 24.04 15.26 18.96 17.35 13.66",
+  leaves: [
+    "M15.14 22.49 C12.41 23.39 8.06 21.63 7.24 16.70 C11.47 16.11 15.22 19.27 15.14 22.49 Z",
+    "M15.92 18.22 C16.60 15.63 20.46 13.90 24.71 15.80 C23.01 19.41 18.39 19.93 15.92 18.22 Z",
+    "M17.35 13.66 C15.85 11.20 17.21 6.59 21.77 4.26 C23.33 8.32 20.48 12.74 17.35 13.66 Z",
+  ],
+};
+
 /** A small hand-drawn sprig, used as the brand mark and as an ornament. */
 export function Sprig({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
-      <path d="M14.73 28.83 C14.81 24.04 15.26 18.96 17.35 13.66" />
-      <path d="M15.14 22.49 C12.41 23.39 8.06 21.63 7.24 16.70 C11.47 16.11 15.22 19.27 15.14 22.49 Z" fill="currentColor" fillOpacity="0.18" />
-      <path d="M15.92 18.22 C16.60 15.63 20.46 13.90 24.71 15.80 C23.01 19.41 18.39 19.93 15.92 18.22 Z" fill="currentColor" fillOpacity="0.18" />
-      <path d="M17.35 13.66 C15.85 11.20 17.21 6.59 21.77 4.26 C23.33 8.32 20.48 12.74 17.35 13.66 Z" fill="currentColor" fillOpacity="0.18" />
+      <path d={SPRIG.stem} />
+      {SPRIG.leaves.map((d) => (
+        <path key={d} d={d} fill="currentColor" fillOpacity="0.18" />
+      ))}
     </svg>
   );
 }

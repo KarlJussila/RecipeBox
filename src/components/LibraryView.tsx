@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
 import type { RecipeSummary } from "../lib/types";
 import { hasFilters, NO_FILTERS, type Filters, type Sort } from "../state";
 import { FeaturedRecipe, RecipeGrid } from "./RecipeGrid";
-import { Button, cx, isMac, Sprig, TagPill } from "./ui";
+import { Button, cx, isMac, SPRIG, Sprig, TagPill } from "./ui";
 
 function greeting(): string {
   const hour = new Date().getHours();
@@ -22,14 +22,50 @@ function heading(filters: Filters): string {
   return "All recipes";
 }
 
-/** Line drawing of herbs in a pot, for the empty library. */
-function HerbPot() {
+/** The cards in the box, back to front, with their tabs stepping from right to left. */
+const BOX_CARDS = [
+  ["#cfb67c", "M25 84V51.5a3 3 0 0 1 3-3H102c3 0 3.2-1.6 4-4l.5-1.1c.6-1.7 1.5-2.4 3.1-2.4H148a3 3 0 0 1 3 3V84Z"],
+  ["#e6d3a1", "M25 84V62a3 3 0 0 1 3-3H61c3 0 3.2-1.6 4-4l.5-1.1c.6-1.7 1.5-2.4 3.1-2.4H105c1.6 0 2.5.7 3.1 2.4l.5 1.1c.8 2.4 1 4 4 4H148a3 3 0 0 1 3 3V84Z"],
+  ["#fbf3de", "M25 84V65a3 3 0 0 1 3-3H64c1.6 0 2.5.7 3.1 2.4l.5 1.1c.8 2.4 1 4 4 4H148a3 3 0 0 1 3 3V84Z"],
+];
+
+/** The open recipe box from the app's icon (assets/icon.svg), for the empty library. Its colors stay the same in dark mode. */
+function OpenBox() {
   return (
-    <svg viewBox="0 0 160 140" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-36 text-leaf" aria-hidden>
-      <path d="M48 92h64l-8 40H56z" fill="currentColor" fillOpacity="0.08" />
-      <path d="M44 92h72" />
-      <path d="M80 92V40M68 92c0-18-6-30-20-38M92 92c0-16 8-30 22-36M80 64c-10-2-18-10-20-20 10 0 18 8 20 20zM80 52c8-2 16-10 18-20-10 0-16 8-18 20zM58 64c-8-4-12-12-12-20 8 2 12 10 12 20zM104 66c8-4 14-10 14-18-8 2-14 8-14 18z" />
-      <path d="M30 132h100" opacity="0.4" />
+    <svg viewBox="0 0 176 152" className="h-36" aria-hidden>
+      <defs>
+        <linearGradient id="box-front" x2="0" y2="1">
+          <stop stopColor="#687636" />
+          <stop offset="1" stopColor="#58642b" />
+        </linearGradient>
+        <linearGradient id="box-shade" x2="0" y2="1">
+          <stop stopColor="#8a5a1e" stopOpacity="0" />
+          <stop offset="1" stopColor="#8a5a1e" stopOpacity="0.3" />
+        </linearGradient>
+        <radialGradient id="box-ground">
+          <stop offset="0.55" stopColor="#3c2814" stopOpacity="0.34" />
+          <stop offset="1" stopColor="#3c2814" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <ellipse cx="88" cy="147.5" rx="87" ry="4.5" fill="url(#box-ground)" />
+      {/* The open lid, and the dark inside it. */}
+      <path d="M14 82V24a10 10 0 0 1 10-10H152a10 10 0 0 1 10 10V82Z" fill="#5f6b2f" />
+      <path d="M20.5 82V25.5a5 5 0 0 1 5-5H150.5a5 5 0 0 1 5 5V82Z" fill="#434d20" />
+      {BOX_CARDS.map(([color, d]) => (
+        <g key={color}>
+          <path d={d} transform="translate(0 -1.3)" fill="#2a2f12" fillOpacity="0.16" />
+          <path d={d} fill={color} />
+        </g>
+      ))}
+      <path d="M25 74H151V80H25Z" fill="url(#box-shade)" />
+      <path d="M13 80H163a3 3 0 0 1 3 3V137a10 10 0 0 1-10 10H20a10 10 0 0 1-10-10V83a3 3 0 0 1 3-3Z" fill="url(#box-front)" />
+      <path d="M13 80.6H163" stroke="#fff" strokeOpacity="0.16" strokeWidth="1.2" strokeLinecap="round" />
+      <g transform="translate(57.6 82.15) scale(1.9)" fill="#fbf3de">
+        <path d={SPRIG.stem} fill="none" stroke="#fbf3de" strokeWidth="1.3" strokeLinecap="round" />
+        {SPRIG.leaves.map((d) => (
+          <path key={d} d={d} />
+        ))}
+      </g>
     </svg>
   );
 }
@@ -141,7 +177,7 @@ export function LibraryView({
       <div className="px-8 pb-20 @3xl:px-12">
         {library.length === 0 ? (
           <div className="mx-auto flex max-w-lg flex-col items-center pt-10 text-center">
-            <HerbPot />
+            <OpenBox />
             <h2 className="mt-6 font-serif text-3xl font-semibold tracking-tight">Your recipe box is ready</h2>
             <p className="mt-3 text-[17px] leading-relaxed text-ink-soft">
               Save recipes from your favorite cooking websites with one click, and they’ll live here, even without an
