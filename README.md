@@ -4,7 +4,7 @@ Recipe Box is a desktop recipe collection for macOS and Linux. Save a recipe
 from the web or type in your own. Your recipes, photos, and kitchen notes stay
 on your computer, so you can search, print, and cook offline.
 
-[Get Recipe Box](#get-recipe-box) · [Save a recipe](#save-a-recipe) · [Share and back up recipes](#share-and-back-up-recipes) · [Development](docs/development.md)
+[Get Recipe Box](#get-recipe-box) · [Save a recipe](#save-a-recipe) · [Make a shopping list](#make-a-shopping-list) · [Share and back up recipes](#share-and-back-up-recipes) · [Development](docs/development.md)
 
 ![Recipe Box with the newest recipe above a grid of recipe cards](docs/screenshots/library.webp)
 
@@ -79,11 +79,31 @@ to include recipes you saved earlier. To tag one recipe, open it and choose
 
 You can also [connect your own model server](docs/development.md#ai-services-and-local-models).
 
+## Make a shopping list
+
+Point at a recipe and click its basket, or open it and click **Add to shopping list**.
+To add every recipe you have open, click **Add all to shopping list** under
+**Open recipes**. Then click **Shopping list** in the sidebar.
+
+![Two recipes with some ingredients crossed off, beside what’s left to buy](docs/screenshots/shopping.webp)
+
+Each recipe’s ingredients are there to go through. Click the circle beside one to
+cross it off if you already have it or don’t need it. Click the words to change them,
+such as “2 shallots” to “1 onion”. The recipe itself stays as it was.
+
+**To buy** shows what’s left, by where it is in the shop. When two recipes need lemons,
+they’re listed together under **Lemons**, each with its own amount. Click **Lemons** to
+write how many to buy. Salt, oil, and other things you probably have are at the end,
+under **Basics**.
+
+Click **Print** for a list with boxes to tick. To send it to your phone, click **Share**,
+or **Copy** where sharing isn’t available.
+
 ## Share and back up recipes
 
 **To share recipes**, click the export button beside **Print** on a recipe,
 or filter the collection and click **Export…** to choose several. The
-`.recipebox` file includes photos, tags, favorites, and kitchen notes.
+`.recipebox` file includes photos, tags, and kitchen notes.
 
 **To add recipes from a file**, choose **Add a recipe → Import from a file…**.
 Recipes you already have start unchecked. Selecting one adds a second copy.

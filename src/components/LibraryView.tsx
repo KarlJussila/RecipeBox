@@ -15,7 +15,6 @@ function greeting(): string {
 
 function heading(filters: Filters): string {
   if (filters.query.trim()) return `“${filters.query.trim()}”`;
-  if (filters.favorites) return "Favorites";
   if (filters.tags.length) return filters.tags.join(" & ");
   if (filters.excludedTags.length) return `Everything but ${filters.excludedTags.join(" & ")}`;
   if (filters.maxMinutes) return `Ready in ${filters.maxMinutes === 60 ? "an hour" : `${filters.maxMinutes} minutes`}`;
@@ -80,7 +79,6 @@ export function LibraryView({
   onFiltersChange,
   onSortChange,
   onOpen,
-  onToggleFavorite,
   onAdd,
   onExport,
   onExtensionHelp,
@@ -95,7 +93,6 @@ export function LibraryView({
   onFiltersChange: (f: Filters) => void;
   onSortChange: (s: Sort) => void;
   onOpen: (id: string) => void;
-  onToggleFavorite: (r: RecipeSummary) => void;
   onAdd: () => void;
   /** Exports the recipes showing. */
   onExport: () => void;
@@ -109,10 +106,9 @@ export function LibraryView({
   const rest = useMemo(() => (featured ? results.slice(1) : results), [results, featured]);
   // The grid is handed the same props from one render to the next, so it's left alone
   // while nothing in it changes, e.g. while a dialog opens over it.
-  const handlers = useRef({ onOpen, onToggleFavorite });
-  handlers.current = { onOpen, onToggleFavorite };
+  const handlers = useRef({ onOpen });
+  handlers.current = { onOpen };
   const openCard = useCallback((id: string) => handlers.current.onOpen(id), []);
-  const toggleCard = useCallback((r: RecipeSummary) => handlers.current.onToggleFavorite(r), []);
   const clearAll = () => onFiltersChange({ ...NO_FILTERS, sort: filters.sort });
 
   // When the index is put away, her place goes back to the button that drew it out.
@@ -196,7 +192,7 @@ export function LibraryView({
           <>
             {featured && (
               <div className="mb-14">
-                <FeaturedRecipe recipe={featured} onOpen={() => onOpen(featured.id)} onToggleFavorite={() => onToggleFavorite(featured)} />
+                <FeaturedRecipe recipe={featured} onOpen={() => onOpen(featured.id)} />
               </div>
             )}
 
@@ -254,7 +250,7 @@ export function LibraryView({
                 </Button>
               </div>
             ) : (
-              <RecipeGrid recipes={rest} onOpen={openCard} onToggleFavorite={toggleCard} />
+              <RecipeGrid recipes={rest} onOpen={openCard} />
             )}
 
             {results.length > 6 && (

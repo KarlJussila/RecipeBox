@@ -11,15 +11,14 @@ export interface Filters {
   tags: string[];
   /** Tags whose recipes are hidden. */
   excludedTags: string[];
-  favorites: boolean;
   maxMinutes: number | null;
   sort: Sort;
 }
 
-export const NO_FILTERS: Filters = { query: "", tags: [], excludedTags: [], favorites: false, maxMinutes: null, sort: "newest" };
+export const NO_FILTERS: Filters = { query: "", tags: [], excludedTags: [], maxMinutes: null, sort: "newest" };
 
 export function hasFilters(f: Filters): boolean {
-  return Boolean(f.query.trim() || f.tags.length || f.excludedTags.length || f.favorites || f.maxMinutes);
+  return Boolean(f.query.trim() || f.tags.length || f.excludedTags.length || f.maxMinutes);
 }
 
 /** All recipe summaries, refreshed whenever something changes them. */
@@ -31,11 +30,6 @@ export function useLibrary() {
     setRecipes(list);
     setTags(tagList);
   }, []);
-  /** Changes one recipe in the list, for a change that's already saved and touches nothing else. */
-  const patch = useCallback((id: string, changes: Partial<RecipeSummary>) => {
-    setRecipes((list) => list && list.map((r) => (r.id === id ? { ...r, ...changes } : r)));
-  }, []);
-
   useEffect(() => {
     void reload();
     // Changes made outside this window's own actions, e.g. tags set from the browser extension.
@@ -43,7 +37,7 @@ export function useLibrary() {
     return () => void unlisten.then((fn) => fn());
   }, [reload]);
 
-  return { recipes, tags, reload, patch };
+  return { recipes, tags, reload };
 }
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -55,7 +49,7 @@ function useDebounced<T>(value: T, ms: number): T {
   return debounced;
 }
 
-/** Applies search, tag, favorite, and time filters. Search ranking comes from SQLite FTS. */
+/** Applies search, tag, and time filters. Search ranking comes from SQLite FTS. */
 export function useFilteredRecipes(recipes: RecipeSummary[], filters: Filters) {
   const query = useDebounced(filters.query.trim(), 120);
   const [ranked, setRanked] = useState<string[] | null>(null);
@@ -84,7 +78,6 @@ export function useFilteredRecipes(recipes: RecipeSummary[], filters: Filters) {
     const wanted = filters.tags.map((t) => t.toLowerCase());
     const unwanted = filters.excludedTags.map((t) => t.toLowerCase());
     list = list.filter((r) => {
-      if (filters.favorites && !r.favorite) return false;
       if (filters.maxMinutes && (r.totalMinutes === null || r.totalMinutes > filters.maxMinutes)) return false;
       const tags = r.tags.map((t) => t.toLowerCase());
       return wanted.every((t) => tags.includes(t)) && !unwanted.some((t) => tags.includes(t));

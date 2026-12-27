@@ -140,7 +140,6 @@ export const api = {
   getRecipe: (id: string) => invoke<Recipe | null>("get_recipe", { id }),
   saveRecipe: (recipe: Recipe) => invoke<Recipe>("save_recipe", { recipe }),
   deleteRecipe: (id: string) => invoke<void>("delete_recipe", { id }),
-  setFavorite: (id: string, favorite: boolean) => invoke<void>("set_favorite", { id, favorite }),
   setRecipeTags: (id: string, tags: string[], categories?: Record<string, string>) =>
     invoke<string[]>("set_recipe_tags", { id, tags, categories }),
   createTag: (name: string, category: string | null) => invoke<void>("create_tag", { name, category }),

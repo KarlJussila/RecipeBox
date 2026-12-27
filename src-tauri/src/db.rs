@@ -36,7 +36,6 @@ pub struct Recipe {
     pub notes: String,
     pub keywords: Vec<String>,
     pub rating: Option<i64>,
-    pub favorite: bool,
     pub tags: Vec<String>,
     /// Set until the LLM has chosen tags (it may have been offline or unconfigured).
     pub needs_tags: bool,
@@ -70,13 +69,12 @@ pub struct RecipeSummary {
     pub image_aspect: Option<f64>,
     pub total_minutes: Option<i64>,
     pub rating: Option<i64>,
-    pub favorite: bool,
     pub tags: Vec<String>,
     pub needs_tags: bool,
     pub created_at: String,
 }
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 /// Tags a new collection starts with. The AI tags recipes only from tags in its
 /// categories (not Occasion), so this is its vocabulary until the cook adds her own.
@@ -163,7 +161,6 @@ impl Db {
                         notes TEXT NOT NULL DEFAULT '',
                         keywords TEXT NOT NULL DEFAULT '[]',
                         rating INTEGER,
-                        favorite INTEGER NOT NULL DEFAULT 0,
                         needs_tags INTEGER NOT NULL DEFAULT 0,
                         created_at TEXT NOT NULL,
                         updated_at TEXT NOT NULL
@@ -203,6 +200,13 @@ impl Db {
                 .execute_batch("ALTER TABLE tags ADD COLUMN kept INTEGER NOT NULL DEFAULT 0")
                 .map_err(err)?;
         }
+        if (1..4).contains(&version) {
+            // Favorites gave way to the shopping list. The version goes up with the change, since
+            // the column can't be dropped twice.
+            self.conn
+                .execute_batch("BEGIN; ALTER TABLE recipes DROP COLUMN favorite; PRAGMA user_version = 4; COMMIT")
+                .map_err(err)?;
+        }
         if version < 1 {
             for (category, names) in STARTER_TAGS {
                 for name in *names {
@@ -221,7 +225,7 @@ impl Db {
             .conn
             .prepare(
                 "SELECT r.id, r.title, r.description, r.source_url, r.source_name, r.image,
-                        r.total_minutes, r.rating, r.favorite, r.created_at, r.needs_tags,
+                        r.total_minutes, r.rating, r.created_at, r.needs_tags,
                         (SELECT json_group_array(t.name) FROM recipe_tags rt
                            JOIN tags t ON t.id = rt.tag_id WHERE rt.recipe_id = r.id)
                  FROM recipes r
@@ -230,7 +234,7 @@ impl Db {
             .map_err(err)?;
         let rows = stmt
             .query_map([], |r| {
-                let tags: String = r.get(11)?;
+                let tags: String = r.get(10)?;
                 Ok(RecipeSummary {
                     id: r.get(0)?,
                     title: r.get(1)?,
@@ -241,9 +245,8 @@ impl Db {
                     image_aspect: None,
                     total_minutes: r.get(6)?,
                     rating: r.get(7)?,
-                    favorite: r.get(8)?,
-                    created_at: r.get(9)?,
-                    needs_tags: r.get(10)?,
+                    created_at: r.get(8)?,
+                    needs_tags: r.get(9)?,
                     tags: sorted(serde_json::from_str(&tags).unwrap_or_default()),
                 })
             })
@@ -257,7 +260,7 @@ impl Db {
             .query_row(
                 "SELECT id, title, description, source_url, source_name, author, image, servings,
                         prep_minutes, cook_minutes, total_minutes, ingredients, instructions,
-                        notes, keywords, rating, favorite, created_at, updated_at, needs_tags, tips, unused
+                        notes, keywords, rating, created_at, updated_at, needs_tags, tips, unused
                  FROM recipes WHERE id = ?1",
                 [id],
                 |r| {
@@ -276,16 +279,15 @@ impl Db {
                         total_minutes: r.get(10)?,
                         ingredients: r.get(11)?,
                         instructions: r.get(12)?,
-                        tips: r.get(20)?,
-                        unused: r.get(21)?,
+                        tips: r.get(19)?,
+                        unused: r.get(20)?,
                         notes: r.get(13)?,
                         keywords: serde_json::from_str(&keywords).unwrap_or_default(),
                         rating: r.get(15)?,
-                        favorite: r.get(16)?,
                         tags: Vec::new(),
-                        needs_tags: r.get(19)?,
-                        created_at: r.get(17)?,
-                        updated_at: r.get(18)?,
+                        needs_tags: r.get(18)?,
+                        created_at: r.get(16)?,
+                        updated_at: r.get(17)?,
                     })
                 },
             )
@@ -336,8 +338,8 @@ impl Db {
         tx.execute(
             "INSERT INTO recipes (id, title, description, source_url, source_name, author, image,
                 servings, prep_minutes, cook_minutes, total_minutes, ingredients, instructions,
-                notes, keywords, rating, favorite, created_at, updated_at, needs_tags, tips, unused)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
+                notes, keywords, rating, created_at, updated_at, needs_tags, tips, unused)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
              ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title, description = excluded.description,
                 source_url = excluded.source_url, source_name = excluded.source_name,
@@ -346,7 +348,7 @@ impl Db {
                 total_minutes = excluded.total_minutes, ingredients = excluded.ingredients,
                 instructions = excluded.instructions, notes = excluded.notes,
                 keywords = excluded.keywords, rating = excluded.rating,
-                favorite = excluded.favorite, updated_at = excluded.updated_at,
+                updated_at = excluded.updated_at,
                 needs_tags = excluded.needs_tags, tips = excluded.tips,
                 unused = excluded.unused",
             params![
@@ -366,7 +368,6 @@ impl Db {
                 recipe.notes,
                 serde_json::to_string(&recipe.keywords).map_err(err)?,
                 recipe.rating,
-                recipe.favorite,
                 recipe.created_at,
                 recipe.updated_at,
                 recipe.needs_tags,
@@ -424,13 +425,6 @@ impl Db {
                 |r| Ok(Untagged { older: r.get(0)?, newer: r.get(1)? }),
             )
             .map_err(err)
-    }
-
-    pub fn set_favorite(&self, id: &str, favorite: bool) -> Result<()> {
-        self.conn
-            .execute("UPDATE recipes SET favorite = ?2 WHERE id = ?1", params![id, favorite])
-            .map_err(err)?;
-        Ok(())
     }
 
     /// Replaces a recipe's tags. Once tags are set, the recipe no longer needs automatic tagging.
@@ -739,6 +733,28 @@ mod tests {
             ingredients: "2 cups chickpeas\n1 lemon".into(),
             tags: tags.iter().map(|t| t.to_string()).collect(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_box_with_favorites_opens_with_its_recipes() {
+        let path = std::env::temp_dir().join(format!("recipebox-test-{}.db", uuid::Uuid::new_v4()));
+        let id = {
+            let mut db = Db::open(&path).unwrap();
+            let mut soup = recipe("Soup", &["Dinner"]);
+            db.save(&mut soup).unwrap();
+            db.conn
+                .execute_batch("ALTER TABLE recipes ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0; UPDATE recipes SET favorite = 1; PRAGMA user_version = 3")
+                .unwrap();
+            soup.id
+        };
+        // Opened again after that, there's nothing left to change.
+        for _ in 0..2 {
+            let mut db = Db::open(&path).unwrap();
+            let mut soup = db.get(&id).unwrap().unwrap();
+            assert_eq!((soup.title.as_str(), soup.tags.len()), ("Soup", 1));
+            assert!(db.conn.prepare("SELECT favorite FROM recipes").is_err());
+            db.save(&mut soup).unwrap();
         }
     }
 

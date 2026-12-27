@@ -32,7 +32,6 @@ export interface Recipe {
   notes: string;
   keywords: string[];
   rating: number | null;
-  favorite: boolean;
   tags: string[];
   /** True until the LLM has chosen tags for an imported recipe. */
   needsTags: boolean;
@@ -51,7 +50,6 @@ export interface RecipeSummary {
   imageAspect: number | null;
   totalMinutes: number | null;
   rating: number | null;
-  favorite: boolean;
   tags: string[];
   needsTags: boolean;
   createdAt: string;
@@ -100,7 +98,6 @@ export function emptyRecipe(): Recipe {
     notes: "",
     keywords: [],
     rating: null,
-    favorite: false,
     tags: [],
     needsTags: false,
     createdAt: "",

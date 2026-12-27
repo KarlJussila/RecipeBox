@@ -100,8 +100,10 @@ Open **Settings → Backups → Open data folder**. The default location is
 | `settings.json` | Appearance and AI settings |
 | `opencode/` | The app’s copy of opencode, its sign-ins, and session history |
 
-The list of open recipes, and your place in each, is in the web view’s
-`localStorage` instead. See [openRecipes.ts](../src/lib/openRecipes.ts).
+The list of open recipes, your place in each, and the shopping list are in the web
+view’s `localStorage` instead. See [openRecipes.ts](../src/lib/openRecipes.ts) and
+[shoppingList.ts](../src/lib/shoppingList.ts). If an ingredient is under the wrong aisle
+of the shopping list, add its name to [aisles.ts](../src/lib/aisles.ts).
 
 [Recipe files](../src-tauri/src/recipe_file.rs) are ZIP archives containing
 `recipes.json` and photos in `images/`. [Backups](../src-tauri/src/backup.rs)

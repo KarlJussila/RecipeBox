@@ -10,6 +10,7 @@ import type { OpenRecipesProps } from "./components/OpenRecipesList";
 import { RecipePicker, type Pick } from "./components/RecipePicker";
 import { RecipeView } from "./components/RecipeView";
 import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
+import { ShoppingView } from "./components/ShoppingView";
 import { Sidebar } from "./components/Sidebar";
 import { cx, isMac, useToast } from "./components/ui";
 import { api, type AiSettings, type Settings } from "./lib/api";
@@ -19,12 +20,13 @@ import { turnPage } from "./lib/motion";
 import { nextTo, openRecipes, useOpenRecipes } from "./lib/openRecipes";
 import { chooseRecipeFile, countRecipes, exportRecipes } from "./lib/recipeFiles";
 import { RETRY_MAX_MS, tagQueue, tagsAtOnce } from "./lib/tagQueue";
+import { shoppingList, useShoppingList } from "./lib/shoppingList";
 import { useUpdates } from "./lib/updates";
 import { INDEX_QUERY, SHEET_QUERY, useMedia } from "./lib/useMedia";
-import type { Recipe, RecipeSummary } from "./lib/types";
+import type { Recipe } from "./lib/types";
 import { allTagCounts, NO_FILTERS, useFilteredRecipes, useLibrary, type Filters } from "./state";
 
-type View = { name: "list" } | { name: "recipe"; id: string; cooking?: boolean } | { name: "edit"; id: string | null; from: View };
+type View = { name: "list" } | { name: "recipe"; id: string; cooking?: boolean } | { name: "edit"; id: string | null; from: View } | { name: "shopping" };
 
 /** The AI settings when recipes are to be tagged on their own, or null. */
 function autoTagging(settings: Settings | null): AiSettings | null {
@@ -34,7 +36,7 @@ function autoTagging(settings: Settings | null): AiSettings | null {
 
 export default function App() {
   const toast = useToast();
-  const { recipes, tags, reload, patch } = useLibrary();
+  const { recipes, tags, reload } = useLibrary();
   // It opens where she left off.
   const [view, setView] = useState<View>(() => {
     const id = openRecipes.get().showing;
@@ -58,10 +60,10 @@ export default function App() {
   /** Where a recipe's ingredients sheet goes, in the sidebar, while one is open. */
   const [sheetSlot, setSheetSlot] = useState<HTMLDivElement | null>(null);
   const roomy = useMedia(INDEX_QUERY);
-  /** A recipe or the editor puts its own sheet in the sidebar: the index is no use there. */
-  const onCard = view.name === "recipe" || view.name === "edit";
+  /** A recipe, the editor, or the shopping list puts its own sheet in the sidebar: the index is no use there. */
+  const onCard = view.name !== "list";
   const sheetMode = wide && onCard;
-  /** Too narrow for the sheet, a recipe or the editor takes the whole window. */
+  /** Too narrow for the sheet, that page takes the whole window. */
   const alone = !wide && onCard;
   /** On a narrow window the box's index is tucked behind a menu button. */
   const tucked = !roomy && view.name === "list";
@@ -72,7 +74,7 @@ export default function App() {
 
   const updates = useUpdates(view.name === "list" && !addOpen);
 
-  useLayoutEffect(() => openRecipes.show(view.name === "list" ? null : view.id), [view]);
+  useLayoutEffect(() => openRecipes.show(view.name === "recipe" || view.name === "edit" ? view.id : null), [view]);
   // The recipe she left off at may have gone since, as when a backup was restored.
   const loaded = recipes !== null;
   useLayoutEffect(() => {
@@ -381,6 +383,8 @@ export default function App() {
     if (current) backToList();
     toast({ message: `Closed ${countRecipes(opened.length)}`, tone: "info", action: { label: "Undo", run: undo } });
   };
+  const shopping = useShoppingList();
+  const unlisted = opened.filter((r) => !shopping.ids.includes(r.id));
   /** Null when there's nothing to go to but the recipe already on screen. */
   const openList: OpenRecipesProps | null = opened.some((r) => r.id !== current)
     ? {
@@ -391,6 +395,7 @@ export default function App() {
         onOpen: (id) => void openRecipe(id),
         onClose: closeRecipe,
         onCloseAll: closeAllRecipes,
+        onShopForAll: unlisted.length ? () => shoppingList.add(unlisted.map((r) => r.id)) : undefined,
       }
     : null;
 
@@ -420,6 +425,8 @@ export default function App() {
       } else if (e.key === "Escape" && view.name === "recipe" && !document.querySelector("dialog[open], [aria-modal='true']:not([data-detail])")) {
         // Escape closes whatever is over the recipe (a dialog, cooking mode) before the recipe itself.
         backToList();
+      } else if (e.key === "Escape" && view.name === "shopping" && !document.querySelector("dialog[open]")) {
+        setView({ name: "list" });
       } else if (e.key === "Escape" && view.name === "list" && document.activeElement === searchRef.current && filters.query) {
         setFilters({ ...filters, query: "" });
       }
@@ -428,11 +435,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [view, filters, menuOpen]);
 
-  const toggleFavorite = async (r: RecipeSummary) => {
-    await api.setFavorite(r.id, !r.favorite);
-    patch(r.id, { favorite: !r.favorite });
-  };
-
   const sidebar = ({ sheetRef, onClose }: { sheetRef?: (el: HTMLDivElement | null) => void; onClose?: () => void } = {}) => (
     <Sidebar
       recipes={library}
@@ -440,10 +442,11 @@ export default function App() {
       filters={filters}
       onFiltersChange={changeFilters}
       filteredTagCounts={tagCounts}
+      onShopping={() => setView({ name: "shopping" })}
       onManageTags={() => setTagsOpen(true)}
       onSettings={() => setSettingsTab("ai")}
       updates={updates}
-      openList={view.name === "edit" ? null : openList}
+      openList={view.name === "edit" || view.name === "shopping" ? null : openList}
       sheetRef={sheetRef}
       onClose={onClose}
     />
@@ -474,19 +477,18 @@ export default function App() {
           onFiltersChange={changeFilters}
           onSortChange={(sort) => setFilters({ ...filters, sort })}
           onOpen={openRecipe}
-          onToggleFavorite={toggleFavorite}
           onAdd={() => setAddOpen(true)}
           onExport={() => setPicking({ title: "Export recipes", verb: "Export", recipes: results, run: exportToFile })}
           onExtensionHelp={() => setSettingsTab("extension")}
           menu={!roomy ? { open: menuOpen, toggle: () => setMenuOpen((o) => !o) } : null}
         />
       </main>
-      {/* A recipe or the editor lies over the box, which stays as it was underneath. */}
+      {/* A recipe, the editor, or the shopping list lies over the box, which stays as it was underneath. */}
       {onCard && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={view.name === "edit" ? "Recipe editor" : "Recipe"}
+          aria-label={view.name === "edit" ? "Recipe editor" : view.name === "shopping" ? "Shopping list" : "Recipe"}
           data-detail
           className="fixed inset-0 z-20 flex print:static print:block"
         >
@@ -511,12 +513,24 @@ export default function App() {
                 onBack={backToList}
                 onEdit={() => setView({ name: "edit", id: view.id, from: view })}
                 onExport={(recipe) => void exportToFile([recipe])}
+                onShopping={() => setView({ name: "shopping" })}
                 onDeleted={async () => {
                   openRecipes.close([view.id]);
+                  shoppingList.remove(view.id);
                   await reload();
                   backToList();
                 }}
                 onChanged={reload}
+              />
+            )}
+
+            {view.name === "shopping" && (
+              <ShoppingView
+                inBox={library}
+                refreshKey={refreshKey}
+                sheetSlot={sheetMode ? sheetSlot : null}
+                alone={alone}
+                onBack={() => setView({ name: "list" })}
               />
             )}
 

@@ -1,4 +1,4 @@
-import { ChevronDown, X } from "lucide-react";
+import { ChevronDown, ShoppingBasket, X } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import type { RecipeSummary } from "../lib/types";
 import { RecipeImage } from "./RecipeImage";
@@ -13,11 +13,14 @@ export interface OpenRecipesProps {
   onOpen: (id: string) => void;
   onClose: (id: string) => void;
   onCloseAll: () => void;
+  /** Puts them all on the shopping list; absent when they all are. */
+  onShopForAll?: () => void;
 }
 
 /** In pixels, as the classes below draw them. */
 const HEADER = 32;
 const ROW = 46;
+const SHOP = 42;
 
 /**
  * The recipes she has open, to go between them. In a column it gives up its height last,
@@ -31,6 +34,7 @@ export function OpenRecipesList({
   onOpen,
   onClose,
   onCloseAll,
+  onShopForAll,
   on,
   menu,
   className,
@@ -59,7 +63,7 @@ export function OpenRecipesList({
   const label = cx("text-[11px] font-bold tracking-[0.16em] uppercase", tin ? "text-cream-soft" : "text-print-ink");
   const quiet = tin ? "text-cream-soft hover:text-cream" : "text-ink-faint hover:text-ink";
   return (
-    <section aria-label="Open recipes" className={cx("flex flex-col", className)} style={{ minHeight: HEADER + (shown ? Math.min(recipes.length, 2.5) * ROW : 0) }}>
+    <section aria-label="Open recipes" className={cx("flex flex-col", className)} style={{ minHeight: HEADER + (shown ? Math.min(recipes.length, 2.5) * ROW + SHOP : 0) }}>
       <div className="flex h-8 shrink-0 items-start justify-between px-3">
         {menu ? (
           <h3 className={label}>Open recipes</h3>
@@ -121,6 +125,20 @@ export function OpenRecipesList({
             );
           })}
         </ul>
+      )}
+      {shown && (
+        <button
+          type="button"
+          onClick={onShopForAll}
+          disabled={!onShopForAll}
+          className={cx(
+            "mt-0.5 flex h-10 w-full shrink-0 items-center gap-3 rounded pl-[15px] text-left text-sm font-semibold transition-colors duration-150",
+            tin ? "text-cream enabled:hover:bg-white/8 disabled:text-cream-soft/80" : "text-ink-soft enabled:hover:bg-umber/5 enabled:hover:text-ink disabled:text-ink-faint",
+          )}
+        >
+          <ShoppingBasket className="mr-px size-[18px] shrink-0" />
+          {onShopForAll ? "Add all to shopping list" : "All on your shopping list"}
+        </button>
       )}
     </section>
   );

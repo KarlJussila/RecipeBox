@@ -1,9 +1,10 @@
-import { BookOpen, ChevronDown, EyeOff, Heart, Settings, Sprout, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { BookOpen, ChevronDown, EyeOff, Settings, ShoppingBasket, Sprout, X } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
 import { groupTags, type Tag } from "../lib/tags";
+import { useShoppingList } from "../lib/shoppingList";
 import type { RecipeSummary } from "../lib/types";
 import type { Updates } from "../lib/updates";
-import type { Filters } from "../state";
+import { NO_FILTERS, type Filters } from "../state";
 import { CATEGORY_ICONS, cx, isMac, Sprig } from "./ui";
 import { OpenRecipesList, type OpenRecipesProps } from "./OpenRecipesList";
 import { UpdateNotice } from "./UpdateNotice";
@@ -57,6 +58,9 @@ function useOpenCategories(): [Set<string>, (category: string) => void] {
 }
 
 function SpineLink({ icon, label, count, active, onClick }: { icon: ReactNode; label: string; count: number; active: boolean; onClick: () => void }) {
+  const [first] = useState(count);
+  const changed = useRef(false);
+  changed.current ||= count !== first;
   return (
     <button
       type="button"
@@ -69,7 +73,9 @@ function SpineLink({ icon, label, count, active, onClick }: { icon: ReactNode; l
     >
       {icon}
       <span className="flex-1 text-left">{label}</span>
-      <span className={cx("text-sm tabular-nums", active ? "text-label-ink/55" : "text-cream-soft/70")}>{count}</span>
+      <span key={count} className={cx("text-sm tabular-nums", active ? "text-label-ink/55" : "text-cream-soft/70", changed.current && "animate-bump")}>
+        {count}
+      </span>
     </button>
   );
 }
@@ -80,6 +86,7 @@ export function Sidebar({
   filters,
   onFiltersChange,
   filteredTagCounts,
+  onShopping,
   onManageTags,
   onSettings,
   updates,
@@ -92,12 +99,14 @@ export function Sidebar({
   filters: Filters;
   onFiltersChange: (f: Filters) => void;
   filteredTagCounts: Map<string, number>;
+  /** Goes to the shopping list. */
+  onShopping: () => void;
   onManageTags: () => void;
   onSettings: () => void;
   updates: Updates;
   /** The recipes she has open, when there are any to go to. */
   openList: OpenRecipesProps | null;
-  /** On a recipe page, the sidebar holds the recipe's ingredients instead of the index. */
+  /** On a recipe page or the shopping list, the sidebar holds a sheet instead of the index. */
   sheetRef?: (el: HTMLDivElement | null) => void;
   /** Drawn out over a narrow window, the index puts itself away from its own corner. */
   onClose?: () => void;
@@ -111,8 +120,9 @@ export function Sidebar({
       else next.add(category);
       return next;
     });
+  const shopping = useShoppingList();
   const set = (patch: Partial<Filters>) => onFiltersChange({ ...filters, ...patch });
-  const narrowed = filters.tags.length > 0 || filters.excludedTags.length > 0 || filters.favorites || filters.maxMinutes || filters.query.trim();
+  const narrowed = filters.tags.length > 0 || filters.excludedTags.length > 0 || filters.maxMinutes || filters.query.trim();
 
   const totals = new Map<string, number>();
   for (const r of recipes) for (const t of r.tags) totals.set(t, (totals.get(t) ?? 0) + 1);
@@ -166,7 +176,7 @@ export function Sidebar({
       </div>
 
       {sheetRef ? (
-        // The recipe's ingredients, on a sheet laid on the tin beside the card. With recipes
+        // The ingredients or what's to buy, on a sheet laid on the tin beside the page. With recipes
         // open above it, a long sheet gives up its height first, but keeps a good part of it.
         <div className="flex min-h-0 flex-1 flex-col">
           {openList && <OpenRecipesList {...openList} on="tin" className="mx-5 mb-5" />}
@@ -179,15 +189,15 @@ export function Sidebar({
               icon={<BookOpen className="size-[18px]" />}
               label="All recipes"
               count={recipes.length}
-              active={!filters.favorites}
-              onClick={() => set({ favorites: false })}
+              active
+              onClick={() => onFiltersChange({ ...NO_FILTERS, sort: filters.sort })}
             />
             <SpineLink
-              icon={<Heart className="size-[18px]" />}
-              label="Favorites"
-              count={recipes.filter((r) => r.favorite).length}
-              active={filters.favorites}
-              onClick={() => set({ favorites: true })}
+              icon={<ShoppingBasket className="size-[18px]" />}
+              label="Shopping list"
+              count={recipes.filter((r) => shopping.ids.includes(r.id)).length}
+              active={false}
+              onClick={onShopping}
             />
           </div>
           {openList && <OpenRecipesList {...openList} on="tin" className="mx-4 mt-7" />}

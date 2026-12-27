@@ -167,7 +167,6 @@ mod tests {
             tips: "Keeps a week.".into(),
             notes: "Less sugar!".into(),
             keywords: vec!["autumn".into()],
-            favorite: true,
             tags: vec!["Family Classics".into(), "Pie".into()],
             ..recipe("Apple Pie", "2026-01-01T00:00:00Z")
         };
@@ -197,6 +196,18 @@ mod tests {
         // New to this box, and still newest first.
         assert_eq!(to.list().unwrap().iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Soup", "Apple Pie"]);
         assert!(got.created_at.as_str() > "2026-03-01");
+    }
+
+    #[test]
+    fn files_from_when_there_were_favorites_still_import() {
+        let (mut db, dir) = new_box();
+        let file = dir.join("old.recipebox");
+        let mut zip = zip::ZipWriter::new(File::create(&file).unwrap());
+        zip.start_file(RECIPES_ENTRY, SimpleFileOptions::default()).unwrap();
+        zip.write_all(br#"{"format": 1, "recipes": [{"id": "a", "title": "Soup", "favorite": true}]}"#).unwrap();
+        zip.finish().unwrap();
+        import(&mut db, &dir, &file, &["a".into()]).unwrap();
+        assert_eq!(db.get("a").unwrap().unwrap().title, "Soup");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, ChefHat, ChevronDown, ExternalLink, FileOutput, FileSearch, Heart, Pencil, Printer, Trash2 } from "lucide-react";
+import { ArrowLeft, ChefHat, ChevronDown, ExternalLink, FileOutput, FileSearch, Pencil, Printer, ShoppingBasket, Trash2 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
@@ -7,6 +7,7 @@ import { bucketSections } from "../lib/buckets";
 import { formatMinutes } from "../lib/extract/duration";
 import { splitAmount } from "../lib/ingredients";
 import { lineKeys, openRecipes } from "../lib/openRecipes";
+import { shoppingList, useOnShoppingList } from "../lib/shoppingList";
 import type { Tag } from "../lib/tags";
 import type { Recipe, Section } from "../lib/types";
 import { CookingMode } from "./CookingMode";
@@ -312,6 +313,7 @@ export function RecipeView({
   onBack,
   onEdit,
   onExport,
+  onShopping,
   onDeleted,
   onChanged,
 }: {
@@ -336,10 +338,13 @@ export function RecipeView({
   /** Opens the editor, on the page the recipe came from when `page` is set. */
   onEdit: () => void;
   onExport: (recipe: Recipe) => void;
+  /** Goes to the shopping list. */
+  onShopping: () => void;
   onDeleted: () => void;
   onChanged: () => void;
 }) {
   const [recipe, setRecipe] = useState<Recipe | null | undefined>(initial?.id === id ? initial : undefined);
+  const listed = useOnShoppingList(id);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -397,10 +402,10 @@ export function RecipeView({
     await api.setRecipeTags(recipe.id, tags, categories);
     onChanged();
   };
-  const toggleFavorite = async () => {
-    setRecipe({ ...recipe, favorite: !recipe.favorite });
-    await api.setFavorite(recipe.id, !recipe.favorite);
-    onChanged();
+  const toggleListed = () => {
+    if (listed) return shoppingList.remove(id);
+    shoppingList.add([id]);
+    toast({ message: "Added to your shopping list", tone: "success", action: { label: "See the list", run: onShopping } });
   };
 
   const stats = [
@@ -447,8 +452,8 @@ export function RecipeView({
           </Button>
           {alone && openList && <OpenRecipesMenu {...openList} />}
           <div className="flex-1" data-tauri-drag-region />
-          <IconButton label={recipe.favorite ? "Remove from favorites" : "Add to favorites"} onClick={toggleFavorite}>
-            <Heart className={cx("size-5", recipe.favorite && "text-tomato")} fill={recipe.favorite ? "currentColor" : "none"} />
+          <IconButton label={listed ? "Take off the shopping list" : "Add to shopping list"} active={listed} aria-pressed={listed} onClick={toggleListed}>
+            <ShoppingBasket className="size-5" />
           </IconButton>
           <IconButton label="Print" onClick={print}>
             <Printer className="size-5" />
@@ -510,6 +515,9 @@ export function RecipeView({
                       Start cooking
                     </Button>
                   )}
+                  <Button size="lg" icon={<ShoppingBasket className="size-5" />} onClick={toggleListed} aria-pressed={listed} className={cx(listed && "bg-leaf/12 text-leaf-strong")}>
+                    {listed ? "On your shopping list" : "Add to shopping list"}
+                  </Button>
                 </div>
               </div>
 

@@ -128,11 +128,6 @@ fn delete_recipe(state: State<AppState>, id: String) -> Result<()> {
 }
 
 #[tauri::command]
-fn set_favorite(state: State<AppState>, id: String, favorite: bool) -> Result<()> {
-    state.db.lock().unwrap().set_favorite(&id, favorite)
-}
-
-#[tauri::command]
 fn set_recipe_tags(
     state: State<AppState>,
     id: String,
@@ -484,7 +479,6 @@ pub fn run() {
             get_recipe,
             save_recipe,
             delete_recipe,
-            set_favorite,
             set_recipe_tags,
             create_tag,
             set_tag_category,

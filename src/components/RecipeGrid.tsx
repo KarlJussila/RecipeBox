@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Clock, Heart } from "lucide-react";
+import { Clock, ShoppingBasket } from "lucide-react";
 import { formatMinutes } from "../lib/extract/duration";
 import { LoadPhotos, nearScreen, photoSweep, scrollParent, useNearScreen, type NearScreen, type PhotoSweep } from "../lib/nearScreen";
+import { shoppingList, useOnShoppingList } from "../lib/shoppingList";
 import type { RecipeSummary } from "../lib/types";
 import { RecipeImage } from "./RecipeImage";
 import { cx, Eyebrow } from "./ui";
@@ -14,24 +15,27 @@ function useArriving(recipe: RecipeSummary): boolean {
   return arriving;
 }
 
-function FavoriteButton({ recipe, onToggle, className }: { recipe: RecipeSummary; onToggle: () => void; className?: string }) {
+function BasketButton({ recipe, className }: { recipe: RecipeSummary; className?: string }) {
+  const listed = useOnShoppingList(recipe.id);
+  const label = listed ? "Take off the shopping list" : "Add to shopping list";
   return (
     <button
       type="button"
-      onClick={onToggle}
-      aria-label={recipe.favorite ? "Remove from favorites" : "Add to favorites"}
-      aria-pressed={recipe.favorite}
+      onClick={() => (listed ? shoppingList.remove(recipe.id) : shoppingList.add([recipe.id]))}
+      aria-label={label}
+      title={label}
+      aria-pressed={listed}
       className={cx(
         // It comes and goes by color, not opacity or scale, which would give it a layer of its
         // own (see `card-cast`).
         "flex size-10 items-center justify-center rounded-full transition-[background-color,color,box-shadow] duration-150",
-        recipe.favorite
-          ? "bg-card/90 text-tomato shadow-soft hover:bg-card"
+        listed
+          ? "bg-spine text-cream shadow-soft"
           : "bg-transparent text-transparent group-hover:bg-card/90 group-hover:text-ink-soft group-hover:shadow-soft hover:bg-card focus-visible:bg-card/90 focus-visible:text-ink-soft focus-visible:shadow-soft",
         className,
       )}
     >
-      <Heart className="size-[19px]" fill={recipe.favorite ? "currentColor" : "none"} strokeWidth={2} />
+      <ShoppingBasket className="size-5" strokeWidth={1.9} />
     </button>
   );
 }
@@ -77,11 +81,9 @@ const HANDLED = "top-0 transition-[top] duration-300 ease-paper group-hover:-top
 export function RecipeCard({
   recipe,
   onOpen,
-  onToggleFavorite,
 }: {
   recipe: RecipeSummary;
   onOpen: () => void;
-  onToggleFavorite: () => void;
 }) {
   const arriving = useArriving(recipe);
   return (
@@ -108,7 +110,7 @@ export function RecipeCard({
           </div>
         </div>
       </button>
-      <FavoriteButton recipe={recipe} onToggle={onToggleFavorite} className="absolute top-3 right-3" />
+      <BasketButton recipe={recipe} className="absolute top-3 right-3" />
     </article>
   );
 }
@@ -117,11 +119,9 @@ export function RecipeCard({
 export function FeaturedRecipe({
   recipe,
   onOpen,
-  onToggleFavorite,
 }: {
   recipe: RecipeSummary;
   onOpen: () => void;
-  onToggleFavorite: () => void;
 }) {
   const arriving = useArriving(recipe);
   return (
@@ -149,7 +149,7 @@ export function FeaturedRecipe({
           </div>
         </div>
       </button>
-      <FavoriteButton recipe={recipe} onToggle={onToggleFavorite} className="absolute top-4 left-4 backdrop-blur" />
+      <BasketButton recipe={recipe} className="absolute top-4 left-4 backdrop-blur" />
     </article>
   );
 }
@@ -243,11 +243,9 @@ function Slot({
 export const RecipeGrid = memo(function RecipeGrid({
   recipes,
   onOpen,
-  onToggleFavorite,
 }: {
   recipes: RecipeSummary[];
   onOpen: (id: string) => void;
-  onToggleFavorite: (recipe: RecipeSummary) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -338,7 +336,7 @@ export const RecipeGrid = memo(function RecipeGrid({
   // Each card's column is settled when the cards are laid out, from the heights known then
   // (or guessed), and kept while they're measured: a card moved to another column is built
   // all over again, and the handwriting arriving nudges every card's height a little.
-  // A change that leaves the cards in the same order, like a favorite, leaves them where they are.
+  // A change that leaves the cards in the same order, like new tags, leaves them where they are.
   const order = useMemo(() => recipes.map((r) => r.id).join(" "), [recipes]);
   const placed = useMemo(() => {
     const cols: string[][] = Array.from({ length: count }, () => []);
@@ -365,7 +363,7 @@ export const RecipeGrid = memo(function RecipeGrid({
         <div key={i} className="flex min-w-0 flex-1 flex-col" style={{ gap: GAP }}>
           {col.map((r) => (
             <Slot key={r.id} recipe={r} index={index.get(r.id)!} height={sureHeight(r)} near={near} sweep={sweep} measure={measure}>
-              <RecipeCard recipe={r} onOpen={() => onOpen(r.id)} onToggleFavorite={() => onToggleFavorite(r)} />
+              <RecipeCard recipe={r} onOpen={() => onOpen(r.id)} />
             </Slot>
           ))}
         </div>

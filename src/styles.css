@@ -71,6 +71,7 @@
   --animate-rise: rise 260ms var(--ease-paper);
   --animate-drop-in: drop-in 420ms var(--ease-paper) both;
   --animate-settle: settle 220ms var(--ease-paper);
+  --animate-bump: bump 320ms var(--ease-paper);
   --animate-slide-in: slide-in 240ms var(--ease-paper);
 
   @keyframes fade-in {
@@ -89,6 +90,10 @@
   /* The index drawn out from the left edge of a narrow window. */
   @keyframes slide-in {
     from { transform: translateX(-100%); }
+  }
+  /* A count that just changed. */
+  @keyframes bump {
+    35% { transform: translateY(-3px); color: #fff; }
   }
   /* A paper label pressed down into place. */
   @keyframes settle {
@@ -288,7 +293,7 @@
    layer of its own while it animates, draws a new layer blank for a frame or two (the
    card face flashed out as the pointer left it), draws a shadow's border image there not
    at all, and layers every card painted over it too. So the shadow changes image, the
-   card lifts by `top`, and its heart fades by color (see RecipeGrid). The card being
+   card lifts by `top`, and its basket fades by color (see RecipeGrid). The card being
    handled is raised over its neighbors until it has settled, so its shadow lies on them. */
 @utility card-face {
   border-radius: 3px;
@@ -362,6 +367,20 @@
   transition: background-size 380ms var(--ease-paper), color 200ms;
   &[data-struck] {
     background-size: 100% 1.5px;
+  }
+}
+
+/* A line leaving the shopping list. It stays long enough to be seen struck, then the ones
+   below close up. Brought back, it opens at once. */
+@utility folds {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 240ms var(--ease-paper), opacity 160ms, visibility 0s;
+  &[data-gone] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    visibility: hidden;
+    transition-delay: 380ms, 380ms, 620ms;
   }
 }
 
