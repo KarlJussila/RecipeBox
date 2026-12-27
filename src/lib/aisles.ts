@@ -1,0 +1,119 @@
+// Finds what an ingredient line is for and where the shop keeps it, by looking for words it
+// knows. "3 tablespoons lemon juice" and "1 lemon, zested" are both Lemons, in Produce.
+//
+// The last known word in the line's first phrase wins, since English puts the thing itself
+// last: "chicken broth" is broth, "peanut butter" is peanut butter. A word it doesn't know
+// goes under "Other things", where it's still on the list.
+
+export const AISLES = ["Produce", "Meat and fish", "Dairy and eggs", "Bakery", "Pantry", "Frozen", "Other things", "Basics"] as const;
+export type Aisle = (typeof AISLES)[number];
+
+export interface Placed {
+  aisle: Aisle;
+  /** What it is, the same for every line that needs it; null when no word was known. */
+  item: string | null;
+}
+
+// Each line is a name for the thing, then the words that mean it. A name alone is its own word.
+const WORDS: Partial<Record<Aisle, string>> = {
+  Produce: `
+    Lemons: lemon | Limes: lime | Oranges: orange | Grapefruit | Tangerines: tangerine, clementine, mandarin
+    Garlic | Onions: onion | Red onions: red onion | Scallions: scallion, green onion, spring onion | Shallots: shallot | Leeks: leek | Chives: chive
+    Parsley | Cilantro | Basil | Mint | Dill | Thyme | Rosemary | Sage | Tarragon | Oregano | Marjoram | Bay leaves: bay lea | Herbs: herb
+    Ginger | Lemongrass | Carrots: carrot | Celery | Celery root: celery root, celeriac | Potatoes: potato | Sweet potatoes: sweet potato, yam
+    Tomatoes: tomato | Cucumbers: cucumber | Zucchini | Squash | Butternut squash | Pumpkin | Eggplant | Bell peppers: bell pepper, red pepper, green pepper, yellow pepper
+    Chiles: jalapeño, jalapeno, serrano, poblano, habanero, chile, chili, chilli
+    Broccoli: broccoli, broccolini | Cauliflower | Cabbage | Brussels sprouts: brussels sprout, brussel sprout | Sprouts: sprout | Kale | Chard | Spinach | Arugula | Lettuce: lettuce, romaine
+    Greens: greens, watercress, radicchio, endive, escarole, sorrel | Bok choy | Mushrooms: mushroom, shiitake, cremini, portobello
+    Asparagus | Green beans: green bean, haricot | Peas: pea | Corn | Avocados: avocado | Apples: apple | Pears: pear | Peaches: peach | Nectarines: nectarine
+    Plums: plum | Apricots: apricot | Cherries: cherr | Berries: berr | Strawberries: strawberr | Blueberries: blueberr | Raspberries: raspberr
+    Blackberries: blackberr | Cranberries: cranberr | Grapes: grape | Bananas: banana | Mangoes: mango | Pineapple | Melon: melon, watermelon, cantaloupe | Figs: fig
+    Pomegranate | Rhubarb | Beets: beet | Turnips: turnip | Parsnips: parsnip | Rutabaga | Radishes: radish, daikon | Fennel | Artichokes: artichoke | Okra
+    Plantains: plantain | Quince | Persimmons: persimmon | Dates: date | Kiwi | Jicama`,
+  "Meat and fish": `
+    Chicken | Turkey | Duck | Beef: beef, steak, brisket | Pork | Ribs: ribs | Lamb | Veal | Bacon: bacon, pancetta, guanciale | Prosciutto | Ham
+    Sausage: sausage, chorizo, kielbasa | Salami | Ground meat: ground meat, meat | Hot dogs: hot dog | Salmon | Shrimp: shrimp, prawn | Cod | Tuna | Halibut
+    Fish: fish, trout, snapper, tilapia | Scallops: scallop | Clams: clam | Mussels: mussel | Crab | Lobster | Squid`,
+  "Dairy and eggs": `
+    Butter | Milk | Cream: cream, half-and-half | Sour cream | Cream cheese | Buttermilk | Crème fraîche: crème fraîche, creme fraiche | Yogurt: yogurt, yoghurt | Eggs: egg
+    Cheese | Parmesan: parmesan, parmigiano | Mozzarella | Cheddar | Feta | Ricotta | Gruyère: gruyère, gruyere | Pecorino | Mascarpone | Halloumi | Fontina
+    Manchego | Gouda | Goat cheese | Cottage cheese | Bocconcini | Burrata | Provolone | Monterey Jack | Ghee | Tofu | Labneh`,
+  Bakery: `
+    Bread: bread, sourdough, toast | Baguette | Buns: bun | Rolls: roll | Tortillas: tortilla | Pita | Ciabatta | Brioche | Naan | Croutons: crouton | English muffins: english muffin`,
+  Pantry: `
+    Brown sugar | Powdered sugar: powdered sugar, confectioners' sugar, confectioner's sugar, icing sugar | Turbinado sugar: turbinado sugar, demerara sugar, raw sugar, sanding sugar
+    Bread flour | Cake flour | Pastry flour | Whole-wheat flour: whole-wheat flour, whole wheat flour | Almond flour: almond flour, almond meal | Rice flour | Rye flour | Chickpea flour
+    Baking powder | Baking soda | Yeast | Vanilla | Almond extract | Potato starch | Tapioca | Dulce de leche | Nutella | Cornstarch: cornstarch, corn starch | Cornmeal | Cocoa | Chocolate | Molasses | Corn syrup | Gelatin
+    Cream of tartar | Sprinkles: sprinkle | Marshmallows: marshmallow | Graham crackers: graham cracker | Espresso powder | Shortening | Cooking spray: cooking spray, baking spray, nonstick spray
+    Peppercorns: peppercorn | White pepper | Red pepper flakes: red pepper flake, red-pepper flake, chile flake, chili flake, crushed red pepper, aleppo pepper | Cayenne | Paprika | Cumin | Coriander | Turmeric
+    Cinnamon | Nutmeg | Cloves: clove | Allspice: allspice, allspice berr | Cardamom | Curry powder | Garam masala | Garlic powder | Onion powder | Garlic salt | Chili powder: chili powder, chile powder
+    Italian seasoning | Herbes de Provence | Fennel seeds: fennel seed | Mustard seeds: mustard seed | Celery seeds: celery seed | Caraway | Sesame seeds: sesame seed | Poppy seeds: poppy seed | Sumac
+    Za'atar | Saffron | Seasoning: seasoning, old bay | Five-spice: five-spice, five spice | Star anise
+    Sesame oil | Chile paste: chile paste, chili paste, chile-garlic, chili-garlic, chile garlic, chili garlic | Chili oil: chili oil, chile oil, chili crisp, chile crisp | Coconut oil | Truffle oil | Vinegar | Soy sauce: soy sauce, tamari | Fish sauce | Worcestershire | Mustard
+    Mayonnaise: mayonnaise, mayo | Ketchup | Hot sauce: hot sauce, sriracha, tabasco | Honey | Maple syrup | Agave | Rice | Pasta: pasta, spaghetti, linguine, linguini, fettuccine, penne, rigatoni, fusilli, macaroni, bucatini, ziti, orecchiette, farfalle, tagliatelle, pappardelle
+    Noodles: noodle, ramen, udon, soba, vermicelli | Orzo | Lasagna | Gnocchi | Couscous | Quinoa | Farro | Barley | Bulgur | Polenta: polenta, grits | Oats: oat | Lentils: lentil
+    Beans: bean, cannellini | Chickpeas: chickpea, garbanzo | Broth: broth, stock, bouillon | Tomato paste | Tomato sauce: tomato sauce, marinara, passata | Canned tomatoes: crushed tomato, tomato puree
+    Coconut milk | Coconut cream | Coconut | Condensed milk | Evaporated milk | Tahini | Peanut butter | Almond butter | Nuts: nut | Walnuts: walnut | Almonds: almond | Pecans: pecan
+    Pistachios: pistachio | Cashews: cashew | Peanuts: peanut | Hazelnuts: hazelnut | Pine nuts: pine nut | Sunflower seeds: sunflower seed | Pumpkin seeds: pumpkin seed, pepita
+    Raisins: raisin | Prunes: prune | Currants: currant | Breadcrumbs: panko, breadcrumb, bread crumb | Crackers: cracker | Capers: caper | Olives: olive | Anchovies: anchov | Pickles: pickle, cornichon
+    Jam: jam, jelly, marmalade, preserves | Salsa | Harissa | Miso | Gochujang | Gochugaru | Sambal | Hoisin | Oyster sauce | Mirin | Curry paste | Chipotles: chipotle
+    Sun-dried tomatoes: sun-dried tomato, sundried tomato | Pesto | Wine: wine, vermouth, sherry, shaoxing | Beer: beer, stout, lager | Cider | Spirits: brandy, bourbon, rum, whiskey, cognac, vodka, tequila, gin, campari, liqueur | Sake
+    Coffee: coffee, espresso | Tea | Chips: chip | Chutney | Horseradish | Artichoke hearts: artichoke heart | Seaweed: seaweed, nori, kombu | Dashi | Kimchi | Barbecue sauce
+    Sauerkraut | Ladyfingers: ladyfinger | Roasted red peppers: roasted red pepper`,
+  Frozen: `Ice cream | Puff pastry | Phyllo: phyllo, filo | Pie crust: pie crust, pie shell | Edamame | Dumplings: dumpling, potsticker | Ice: ice, ice cube`,
+  Basics: `
+    Salt and pepper: salt, pepper, black pepper, sea salt, kosher salt | Olive oil | Oil: oil, vegetable oil, canola oil, neutral oil | Flour | Sugar | Water`,
+};
+
+/** Every known word, longest first, so "red pepper flakes" is found before "pepper". */
+const KNOWN = Object.entries(WORDS)
+  .flatMap(([aisle, text]) =>
+    text.split(/[|\n]/).flatMap((entry) => {
+      const [name, words] = entry.split(":").map((s) => s.trim());
+      return name ? (words ?? name.toLowerCase()).split(",").map((word) => ({ aisle: aisle as Aisle, item: name, word: word.trim() })) : [];
+    }),
+  )
+  .sort((a, b) => b.word.length - a.word.length)
+  .map((k) => ({ ...k, find: new RegExp(String.raw`(?:^|[^\p{L}-])${k.word}(?:e?s|ies|y|f|ves)?(?!\p{L})`, "gu") }));
+
+function find(text: string): Placed | null {
+  let best: { end: number; placed: Placed } | null = null;
+  for (const { aisle, item, find } of KNOWN) {
+    for (const match of text.matchAll(find)) {
+      const end = match.index + match[0].length;
+      // At the same end the longer word was found first, and stays.
+      if (!best || end > best.end) best = { end, placed: { aisle, item } };
+    }
+  }
+  return best?.placed ?? null;
+}
+
+const seen = new Map<string, Placed>();
+
+export function placeIngredient(line: string): Placed {
+  let found = seen.get(line);
+  if (!found) seen.set(line, (found = place(line)));
+  return found;
+}
+
+function place(line: string): Placed {
+  const text = line
+    .toLowerCase()
+    .replaceAll("’", "'")
+    // A clove of garlic isn't the spice.
+    .replace(/\bcloves? (?:of )?garlic\b|\bgarlic cloves?\b/g, "garlic")
+    // "Feta cheese" is the same thing as "feta".
+    .replace(/(parmesan|feta|ricotta|mozzarella|cheddar|gruy[eè]re|mascarpone|pecorino|halloumi|fontina|manchego|gouda|provolone|monterey jack|labneh|burrata) cheese/g, "$1");
+  const first = text.replace(/\([^)]*\)/g, " ").split(/,|;|\bplus\b|\bfor (?:serving|garnish|the)\b|\bpreferably\b|\bsuch as\b/)[0];
+  const placed = find(first) ?? find(text);
+  const canned = /\b(?:cans?|canned|jars?|tins?|jarred)\b/.test(text);
+  if (!placed) return { aisle: /\bfrozen\b/.test(first) ? "Frozen" : canned ? "Pantry" : "Other things", item: null };
+
+  // The same thing in a can, dried, or frozen is somewhere else in the shop.
+  if (/\bfrozen\b/.test(first) && !/\bfresh\b/.test(first) && placed.aisle !== "Frozen") return { aisle: "Frozen", item: `Frozen ${placed.item!.toLowerCase()}` };
+  if (placed.aisle === "Produce" || placed.item === "Tuna") {
+    if (canned) return { aisle: "Pantry", item: `Canned ${placed.item!.toLowerCase()}` };
+    if (/\b(?:dried|ground)\b/.test(first) && !/\bfresh\b/.test(first)) return { aisle: "Pantry", item: `Dried ${placed.item!.toLowerCase()}` };
+  }
+  return placed;
+}
