@@ -205,7 +205,6 @@
   html {
     color-scheme: light;
     -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
   }
   html.dark {
     color-scheme: dark;
@@ -242,12 +241,14 @@
 /* Fraunces with soft terminals reads warm and friendly rather than formal. */
 .font-serif {
   font-variation-settings: "SOFT" 100, "WONK" 1;
+  text-rendering: optimizeLegibility;
 }
 /* Her handwriting has no bold or italic of its own. */
 .font-hand {
   font-weight: 400;
   font-style: normal;
   letter-spacing: 0;
+  text-rendering: optimizeLegibility;
 }
 
 /* The sheet the cards lie on. A header cut from the same sheet sets `--sheet-size` to the

@@ -1,30 +1,36 @@
 import { listen } from "@tauri-apps/api/event";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { AddRecipeDialog, looksLikeUrl } from "./components/AddRecipeDialog";
-import { ManageTagsDialog } from "./components/ManageTagsDialog";
 import { RecipeEditor } from "./components/RecipeEditor";
 import { LibraryView } from "./components/LibraryView";
 import type { OpenRecipesProps } from "./components/OpenRecipesList";
-import { RecipePicker, type Pick } from "./components/RecipePicker";
+import type { Pick } from "./components/RecipePicker";
 import { RecipeView } from "./components/RecipeView";
-import { SettingsDialog, type SettingsTab } from "./components/SettingsDialog";
 import { ShoppingView } from "./components/ShoppingView";
+import type { SettingsTab } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { cx, isMac, useToast } from "./components/ui";
 import { api, type AiSettings, type Settings } from "./lib/api";
-import { importHtml, importUrl, tagRecipe, type ImportResult } from "./lib/importer";
+import type { ImportResult } from "./lib/importer";
 import { activeModel } from "./lib/llm";
 import { turnPage } from "./lib/motion";
 import { nextTo, openRecipes, useOpenRecipes } from "./lib/openRecipes";
 import { chooseRecipeFile, countRecipes, exportRecipes } from "./lib/recipeFiles";
+import type { Tag } from "./lib/tags";
 import { RETRY_MAX_MS, tagQueue, tagsAtOnce } from "./lib/tagQueue";
 import { shoppingList, useShoppingList } from "./lib/shoppingList";
 import { useUpdates } from "./lib/updates";
 import { INDEX_QUERY, SHEET_QUERY, useMedia } from "./lib/useMedia";
-import type { Recipe } from "./lib/types";
-import { allTagCounts, NO_FILTERS, useFilteredRecipes, useLibrary, type Filters } from "./state";
+import type { Recipe, RecipeSummary } from "./lib/types";
+import { allTagCounts, NO_FILTERS, useFilteredRecipes, useLibrary, type Filters, type Sort } from "./state";
+
+const AddRecipeDialog = lazy(() => import("./components/AddRecipeDialog").then((m) => ({ default: m.AddRecipeDialog })));
+const ManageTagsDialog = lazy(() => import("./components/ManageTagsDialog").then((m) => ({ default: m.ManageTagsDialog })));
+const RecipePicker = lazy(() => import("./components/RecipePicker").then((m) => ({ default: m.RecipePicker })));
+const SettingsDialog = lazy(() => import("./components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
+
+const looksLikeUrl = (text: string) => /^https?:\/\/\S+\.\S+/i.test(text.trim());
 
 type View = { name: "list" } | { name: "recipe"; id: string; cooking?: boolean } | { name: "edit"; id: string | null; from: View } | { name: "shopping" };
 
@@ -34,17 +40,31 @@ function autoTagging(settings: Settings | null): AiSettings | null {
   return ai && activeModel(ai) && ai.autoTag ? ai : null;
 }
 
-export default function App() {
+export default function App({
+  initialSettings,
+  initialRecipes,
+  initialTags,
+}: {
+  initialSettings?: Settings;
+  initialRecipes?: RecipeSummary[];
+  initialTags?: Tag[];
+} = {}) {
   const toast = useToast();
-  const { recipes, tags, reload } = useLibrary();
+  const initialLibrary = useMemo(
+    () => (initialRecipes && initialTags ? { recipes: initialRecipes, tags: initialTags } : undefined),
+    [initialRecipes, initialTags],
+  );
+  const { recipes, tags, reload } = useLibrary(initialLibrary);
   // It opens where she left off.
   const [view, setView] = useState<View>(() => {
     const id = openRecipes.get().showing;
     return id ? { name: "recipe", id } : { name: "list" };
   });
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   /** Null until read from disk, so nothing is tagged before the cook's choices are known. */
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(initialSettings ?? null);
   const [addOpen, setAddOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [tagsOpen, setTagsOpen] = useState(false);
@@ -94,8 +114,8 @@ export default function App() {
   }, [reload]);
 
   useEffect(() => {
-    void api.getSettings().then(setSettings);
-  }, []);
+    if (!initialSettings) void api.getSettings().then(setSettings);
+  }, [initialSettings]);
 
   // ---- Automatic tagging ---------------------------------------------------
   // The library is read again a moment after a recipe is tagged, so several finishing close
@@ -118,6 +138,7 @@ export default function App() {
       tag: async (id, asked) => {
         const model = activeModel(settingsRef.current?.ai);
         if (!model) throw new Error("AI is off");
+        const { tagRecipe } = await import("./lib/importer");
         const added = await tagRecipe(id, model);
         if (!asked) return refreshSoon();
         if (added === 0) toast({ message: "The AI found no more tags to add", tone: "info" });
@@ -161,6 +182,7 @@ export default function App() {
 
   const importFromUrl = useCallback(
     async (url: string): Promise<string | null> => {
+      const { importUrl } = await import("./lib/importer");
       const result = await importUrl(url, activeModel(settingsRef.current?.ai));
       if (result.status === "error") return result.message;
       await finishImport(result);
@@ -229,6 +251,7 @@ export default function App() {
               const progress = request.batch ? null : toastRef.current({ message: "Saving recipe…", tone: "info", busy: true }, 0);
               let result: ImportResult;
               try {
+                const { importHtml } = await import("./lib/importer");
                 result = await importHtml(request.html, request.url, activeModel(settingsRef.current?.ai));
               } catch (e) {
                 result = { status: "error", message: String(e) };
@@ -347,7 +370,7 @@ export default function App() {
   useLayoutEffect(() => {
     if (onCard) document.querySelector<HTMLElement>("[data-detail] main header button")?.focus({ preventScroll: true });
   }, [onCard]);
-  const openRecipe = async (id: string) => {
+  const openRecipe = useCallback(async (id: string) => {
     lastOpened.current = id;
     const recipe = await api.getRecipe(id);
     // She's clicked another since.
@@ -357,10 +380,10 @@ export default function App() {
       // Going between recipes while cooking stays in cooking mode.
       setView((from) => ({ name: "recipe", id, cooking: from.name === "recipe" && from.cooking }));
     };
-    if (view.name === "list") turnPage(tileFor(id), true, show);
+    if (viewRef.current.name === "list") turnPage(tileFor(id), true, show);
     else show();
-  };
-  const backToList = () => turnPage(tileFor(lastOpened.current), false, () => setView({ name: "list" }));
+  }, []);
+  const backToList = useCallback(() => turnPage(tileFor(lastOpened.current), false, () => setView({ name: "list" })), []);
 
   useEffect(() => {
     if (view.name === "recipe") lastOpened.current = view.id;
@@ -399,11 +422,12 @@ export default function App() {
       }
     : null;
 
-  const changeFilters = (f: Filters) => {
+  const changeFilters = useCallback((f: Filters) => {
     setFilters(f);
     listScroll.current?.scrollTo(0, 0);
-    if (view.name !== "list") setView({ name: "list" });
-  };
+    if (viewRef.current.name !== "list") setView({ name: "list" });
+  }, []);
+  const handleSortChange = useCallback((sort: Sort) => setFilters((f) => ({ ...f, sort })), []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -435,6 +459,24 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [view, filters, menuOpen]);
 
+  const openAdd = useCallback(() => setAddOpen(true), []);
+  const openExtensionHelp = useCallback(() => setSettingsTab("extension"), []);
+  const openTags = useCallback(() => setTagsOpen(true), []);
+  const openShopping = useCallback(() => setView({ name: "shopping" }), []);
+  const openSettings = useCallback(() => setSettingsTab("ai"), []);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const toggleMenu = useCallback(() => setMenuOpen((o) => !o), []);
+  const libraryMenu = useMemo(() => (!roomy ? { open: menuOpen, toggle: toggleMenu } : null), [roomy, menuOpen, toggleMenu]);
+  const resultsRef = useRef(results);
+  resultsRef.current = results;
+  const exportToFileRef = useRef(exportToFile);
+  exportToFileRef.current = exportToFile;
+  const openExport = useCallback(
+    () => setPicking({ title: "Export recipes", verb: "Export", recipes: resultsRef.current, run: (chosen) => exportToFileRef.current(chosen) }),
+    [],
+  );
+  const manageTagCounts = useMemo(() => (tagsOpen ? allTagCounts(library) : []), [tagsOpen, library]);
+
   const sidebar = ({ sheetRef, onClose }: { sheetRef?: (el: HTMLDivElement | null) => void; onClose?: () => void } = {}) => (
     <Sidebar
       recipes={library}
@@ -442,9 +484,9 @@ export default function App() {
       filters={filters}
       onFiltersChange={changeFilters}
       filteredTagCounts={tagCounts}
-      onShopping={() => setView({ name: "shopping" })}
-      onManageTags={() => setTagsOpen(true)}
-      onSettings={() => setSettingsTab("ai")}
+      onShopping={openShopping}
+      onManageTags={openTags}
+      onSettings={openSettings}
       updates={updates}
       openList={view.name === "edit" || view.name === "shopping" ? null : openList}
       sheetRef={sheetRef}
@@ -461,7 +503,7 @@ export default function App() {
         // Kept open while she picks filters; Escape, the page, or the button puts it away.
         <>
           <div aria-hidden onClick={() => setMenuOpen(false)} className="fixed inset-0 z-40 animate-fade-in bg-black/30" />
-          <div className="fixed inset-y-0 left-0 z-50 animate-slide-in">{sidebar({ onClose: () => setMenuOpen(false) })}</div>
+          <div className="fixed inset-y-0 left-0 z-50 animate-slide-in">{sidebar({ onClose: closeMenu })}</div>
         </>
       )}
 
@@ -475,12 +517,13 @@ export default function App() {
           searchRef={searchRef}
           scrollRef={listScroll}
           onFiltersChange={changeFilters}
-          onSortChange={(sort) => setFilters({ ...filters, sort })}
+          onSortChange={handleSortChange}
           onOpen={openRecipe}
-          onAdd={() => setAddOpen(true)}
-          onExport={() => setPicking({ title: "Export recipes", verb: "Export", recipes: results, run: exportToFile })}
-          onExtensionHelp={() => setSettingsTab("extension")}
-          menu={!roomy ? { open: menuOpen, toggle: () => setMenuOpen((o) => !o) } : null}
+          onAdd={openAdd}
+          onExport={openExport}
+          onExtensionHelp={openExtensionHelp}
+          menu={libraryMenu}
+          paused={onCard}
         />
       </main>
       {/* A recipe, the editor, or the shopping list lies over the box, which stays as it was underneath. */}
@@ -552,33 +595,41 @@ export default function App() {
         </div>
       )}
 
-      <AddRecipeDialog
-        open={addOpen}
-        onClose={() => setAddOpen(false)}
-        onImport={importFromUrl}
-        onWriteOwn={() => {
-          setAddOpen(false);
-          setView({ name: "edit", id: null, from: view });
-        }}
-        onOpenFile={() => {
-          setAddOpen(false);
-          void importFromFile();
-        }}
-        onShowExtensionHelp={() => {
-          setAddOpen(false);
-          setSettingsTab("extension");
-        }}
-      />
-      <SettingsDialog
-        open={settingsTab !== null}
-        initialTab={settingsTab ?? "ai"}
-        updates={updates}
-        onClose={() => setSettingsTab(null)}
-        onSettingsSaved={setSettings}
-        onRestored={refresh}
-      />
-      <RecipePicker pick={picking} onClose={() => setPicking(null)} />
-      <ManageTagsDialog open={tagsOpen} onClose={() => setTagsOpen(false)} tags={tags} counts={allTagCounts(library)} onChanged={refresh} />
+      <Suspense fallback={null}>
+        {addOpen && (
+          <AddRecipeDialog
+            open
+            onClose={() => setAddOpen(false)}
+            onImport={importFromUrl}
+            onWriteOwn={() => {
+              setAddOpen(false);
+              setView({ name: "edit", id: null, from: view });
+            }}
+            onOpenFile={() => {
+              setAddOpen(false);
+              void importFromFile();
+            }}
+            onShowExtensionHelp={() => {
+              setAddOpen(false);
+              setSettingsTab("extension");
+            }}
+          />
+        )}
+        {settingsTab !== null && (
+          <SettingsDialog
+            open
+            initialTab={settingsTab}
+            updates={updates}
+            onClose={() => setSettingsTab(null)}
+            onSettingsSaved={setSettings}
+            onRestored={refresh}
+          />
+        )}
+        {picking && <RecipePicker pick={picking} onClose={() => setPicking(null)} />}
+        {tagsOpen && (
+          <ManageTagsDialog open onClose={() => setTagsOpen(false)} tags={tags} counts={manageTagCounts} onChanged={refresh} />
+        )}
+      </Suspense>
     </div>
   );
 }

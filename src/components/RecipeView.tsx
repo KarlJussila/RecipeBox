@@ -1,6 +1,6 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowLeft, ChefHat, ChevronDown, ExternalLink, FileOutput, FileSearch, Pencil, Printer, ShoppingBasket, Trash2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { bucketSections } from "../lib/buckets";
@@ -10,7 +10,7 @@ import { lineKeys, openRecipes } from "../lib/openRecipes";
 import { shoppingList, useOnShoppingList } from "../lib/shoppingList";
 import type { Tag } from "../lib/tags";
 import type { Recipe, Section } from "../lib/types";
-import { CookingMode } from "./CookingMode";
+const CookingMode = lazy(() => import("./CookingMode").then((m) => ({ default: m.CookingMode })));
 import { OpenRecipesList, type OpenRecipesProps } from "./OpenRecipesList";
 import { RecipeImage } from "./RecipeImage";
 import { TagEditor } from "./TagEditor";
@@ -348,6 +348,7 @@ export function RecipeView({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const topSentinelRef = useRef<HTMLDivElement>(null);
   const toast = useToast();
   const print = () => api.print().catch((e) => toast({ message: `Couldn’t print: ${e}`, tone: "error" }));
   // Lifted here so the sheet, the card's copy, and the printout agree.
@@ -382,6 +383,38 @@ export function RecipeView({
     if (ready) scrollRef.current?.scrollTo(0, openRecipes.place(id).scroll);
   }, [id, ready]);
 
+  useEffect(() => {
+    const root = scrollRef.current;
+    const sentinel = topSentinelRef.current;
+    if (!root || !sentinel) return;
+    const observer = new IntersectionObserver((entries) => setScrolled(!entries.at(-1)!.isIntersecting), { root });
+    observer.observe(sentinel);
+    let timer = 0;
+    let lastScroll = root.scrollTop;
+    const flush = () => {
+      if (!timer) return;
+      clearTimeout(timer);
+      timer = 0;
+      openRecipes.keepPlace(id, { scroll: lastScroll });
+    };
+    const onScroll = () => {
+      lastScroll = root.scrollTop;
+      clearTimeout(timer);
+      timer = window.setTimeout(flush, 250);
+    };
+    root.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      root.removeEventListener("scroll", onScroll);
+      flush();
+    };
+  }, [id, ready]);
+
+  const ingredients = useMemo(() => (recipe ? bucketSections(recipe.ingredients) : []), [recipe?.ingredients]);
+  const steps = useMemo(() => (recipe ? bucketSections(recipe.instructions, true) : []), [recipe?.instructions]);
+  const tips = useMemo(() => (recipe ? bucketSections(recipe.tips) : []), [recipe?.tips]);
+  const stepKeys = useMemo(() => lineKeys(steps).flat(), [steps]);
+
   if (recipe === undefined) return null;
   if (recipe === null) {
     return (
@@ -415,9 +448,7 @@ export function RecipeView({
     recipe.servings && { label: "Serves", value: recipe.servings },
   ].filter((s): s is { label: string; value: string } => Boolean(s));
   const kitchen = [recipe.sourceName, recipe.author && (recipe.sourceName ? `by ${recipe.author}` : recipe.author)].filter(Boolean).join(", ");
-  const ingredients = bucketSections(recipe.ingredients);
-  const steps = bucketSections(recipe.instructions, true);
-  const stepKeys = lineKeys(steps).flat();
+
   const hasSteps = stepKeys.length > 0;
   const stepAt = stepKey === null ? -1 : stepKeys.indexOf(stepKey);
   const currentStep = stepAt < 0 ? null : stepAt;
@@ -431,12 +462,9 @@ export function RecipeView({
     <>
       <div
         ref={scrollRef}
-        onScroll={(e) => {
-          setScrolled(e.currentTarget.scrollTop > 8);
-          openRecipes.keepPlace(id, { scroll: e.currentTarget.scrollTop });
-        }}
         className="scrollbar-quiet @container relative h-full overflow-y-auto print:h-auto print:overflow-visible"
       >
+        <div ref={topSentinelRef} aria-hidden className="pointer-events-none h-2 -mb-2" />
         <header
           data-tauri-drag-region
           className={cx(
@@ -542,7 +570,7 @@ export function RecipeView({
                 <IngredientList sections={ingredients} checked={checked} />
               </div>
               <Steps sections={steps} current={currentStep} onSelect={setCurrentStep} />
-              <Tips sections={bucketSections(recipe.tips)} />
+              <Tips sections={tips} />
             </section>
 
             <div className={cx(!recipe.notes.trim() && "print:hidden")}>
@@ -606,15 +634,17 @@ export function RecipeView({
       {/* Outside the scroller: older WebKit, still on some Macs, places what's `fixed` inside a
           size container against that container rather than the window. */}
       {cooking && hasSteps && (
-        <CookingMode
-          recipe={recipe}
-          checked={checked}
-          step={currentStep ?? 0}
-          onStep={setCurrentStep}
-          onClose={() => onCooking(false)}
-          openList={openList}
-          still={cameCooking}
-        />
+        <Suspense fallback={null}>
+          <CookingMode
+            recipe={recipe}
+            checked={checked}
+            step={currentStep ?? 0}
+            onStep={setCurrentStep}
+            onClose={() => onCooking(false)}
+            openList={openList}
+            still={cameCooking}
+          />
+        </Suspense>
       )}
     </>
   );

@@ -1,5 +1,5 @@
 import { ChevronDown, FileOutput, Menu, Plus, Puzzle, Search, SearchX, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
 import type { RecipeSummary } from "../lib/types";
 import { hasFilters, NO_FILTERS, type Filters, type Sort } from "../state";
 import { FeaturedRecipe, RecipeGrid } from "./RecipeGrid";
@@ -69,7 +69,7 @@ function OpenBox() {
   );
 }
 
-export function LibraryView({
+export const LibraryView = memo(function LibraryView({
   library,
   results,
   filters,
@@ -83,6 +83,7 @@ export function LibraryView({
   onExport,
   onExtensionHelp,
   menu,
+  paused,
 }: {
   library: RecipeSummary[];
   results: RecipeSummary[];
@@ -99,6 +100,8 @@ export function LibraryView({
   onExtensionHelp: () => void;
   /** On a narrow window, the button that draws out the index. */
   menu: { open: boolean; toggle: () => void } | null;
+  /** True while a recipe, the editor, or the shopping list covers the library. */
+  paused?: boolean;
 }) {
   const filtered = hasFilters(filters);
   const showFeatured = !filtered && filters.sort === "newest" && library.length >= 4;
@@ -192,7 +195,7 @@ export function LibraryView({
           <>
             {featured && (
               <div className="mb-14">
-                <FeaturedRecipe recipe={featured} onOpen={() => onOpen(featured.id)} />
+                <FeaturedRecipe recipe={featured} onOpen={openCard} />
               </div>
             )}
 
@@ -250,7 +253,7 @@ export function LibraryView({
                 </Button>
               </div>
             ) : (
-              <RecipeGrid recipes={rest} onOpen={openCard} />
+              <RecipeGrid recipes={rest} paused={paused} onOpen={openCard} />
             )}
 
             {results.length > 6 && (
@@ -263,4 +266,4 @@ export function LibraryView({
       </div>
     </div>
   );
-}
+});

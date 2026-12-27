@@ -16,7 +16,7 @@ mod updates;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
@@ -38,6 +38,8 @@ pub struct AppState {
     /// Each photo's height over its width, by file name. A photo's file is never rewritten
     /// under the same name, so a shape read once holds.
     aspects: Mutex<HashMap<String, f64>>,
+    /// Caps concurrent thumbnail decodes/resizes so bursts don't starve the webview compositor.
+    image_permits: Arc<tokio::sync::Semaphore>,
 }
 
 impl AppState {
@@ -435,7 +437,14 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("recipeimg", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             let path = request.uri().path().to_string();
-            std::thread::spawn(move || responder.respond(serve_image(&app, &path)));
+            let permits = app.state::<AppState>().image_permits.clone();
+            tauri::async_runtime::spawn(async move {
+                let Ok(_permit) = permits.acquire_owned().await else { return };
+                let res = tauri::async_runtime::spawn_blocking(move || serve_image(&app, &path)).await;
+                if let Ok(response) = res {
+                    responder.respond(response);
+                }
+            });
         })
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
@@ -455,6 +464,7 @@ pub fn run() {
                 data_dir,
                 images_dir,
                 aspects: Default::default(),
+                image_permits: Arc::new(tokio::sync::Semaphore::new(4)),
             });
 
             #[cfg(any(target_os = "linux", target_os = "windows"))]

@@ -47,6 +47,18 @@ export function RecipeEditor({
   const [scrolled, setScrolled] = useState(false);
   const [photoOver, setPhotoOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const topSentinelRef = useRef<HTMLDivElement>(null);
+
+  const ready = Boolean(recipe);
+  useEffect(() => {
+    const root = scrollRef.current;
+    const sentinel = topSentinelRef.current;
+    if (!root || !sentinel) return;
+    const observer = new IntersectionObserver((entries) => setScrolled(!entries.at(-1)!.isIntersecting), { root });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [ready]);
 
   useEffect(() => {
     if (!id) return;
@@ -115,7 +127,7 @@ export function RecipeEditor({
 
   return (
     <div
-      onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 8)}
+      ref={scrollRef}
       onPaste={(e) => {
         if (imageFrom(e.clipboardData.files)) e.preventDefault();
       }}
@@ -127,6 +139,7 @@ export function RecipeEditor({
       }}
       className="scrollbar-quiet @container relative h-full overflow-y-auto"
     >
+      <div ref={topSentinelRef} aria-hidden className="pointer-events-none h-2 -mb-2" />
       <header
         data-tauri-drag-region
         className={cx(

@@ -22,19 +22,20 @@ export function hasFilters(f: Filters): boolean {
 }
 
 /** All recipe summaries, refreshed whenever something changes them. */
-export function useLibrary() {
-  const [recipes, setRecipes] = useState<RecipeSummary[] | null>(null);
-  const [tags, setTags] = useState<Tag[]>([]);
+export function useLibrary(initial?: { recipes: RecipeSummary[]; tags: Tag[] }) {
+  const [recipes, setRecipes] = useState<RecipeSummary[] | null>(() => initial?.recipes ?? null);
+  const [tags, setTags] = useState<Tag[]>(() => initial?.tags ?? []);
   const reload = useCallback(async () => {
     const [list, tagList] = await Promise.all([api.listRecipes(), api.allTags()]);
     setRecipes(list);
     setTags(tagList);
   }, []);
   useEffect(() => {
-    void reload();
+    if (!initial) void reload();
     // Changes made outside this window's own actions, e.g. tags set from the browser extension.
     const unlisten = listen("library-changed", () => void reload());
     return () => void unlisten.then((fn) => fn());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload]);
 
   return { recipes, tags, reload };

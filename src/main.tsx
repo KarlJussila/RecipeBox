@@ -10,19 +10,25 @@ import "./styles.css";
 // They're on disk, so having them in hand first costs next to nothing.
 const fonts = ['1em "Figtree Variable"', '1em "Fraunces Variable"', 'italic 1em "Fraunces Variable"', '1em "Nothing You Could Do"'];
 
-// Image paths depend on the app's data folder, and the theme on saved settings,
-// so load both before the first render to avoid a flash of the wrong theme.
+// Image paths depend on the app's data folder, and the theme on saved settings. Load the
+// library and tags in the same parallel batch so App renders immediately on mount without
+// a second startup waterfall or a duplicate getSettings() round-trip.
 Promise.all([
   loadAppInfo(),
-  api.getSettings().then((s) => applyAppearance(s.appearance)),
+  api.getSettings().then((s) => {
+    applyAppearance(s.appearance);
+    return s;
+  }),
+  // Failing here, the app reads them again once it's up.
+  api.listRecipes().catch(() => undefined),
+  api.allTags().catch(() => undefined),
   ...fonts.map((f) => document.fonts.load(f).catch(() => [])),
-]).then(() => {
+]).then(([, initialSettings, initialRecipes, initialTags]) => {
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
       <ToastProvider>
-        <App />
+        <App initialSettings={initialSettings} initialRecipes={initialRecipes} initialTags={initialTags} />
       </ToastProvider>
     </React.StrictMode>,
   );
 });
-

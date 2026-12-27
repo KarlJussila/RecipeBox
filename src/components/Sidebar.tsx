@@ -1,5 +1,5 @@
 import { BookOpen, ChevronDown, EyeOff, Settings, ShoppingBasket, Sprout, X } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import { groupTags, type Tag } from "../lib/tags";
 import { useShoppingList } from "../lib/shoppingList";
 import type { RecipeSummary } from "../lib/types";
@@ -80,7 +80,7 @@ function SpineLink({ icon, label, count, active, onClick }: { icon: ReactNode; l
   );
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   recipes,
   tags,
   filters,
@@ -124,18 +124,23 @@ export function Sidebar({
   const set = (patch: Partial<Filters>) => onFiltersChange({ ...filters, ...patch });
   const narrowed = filters.tags.length > 0 || filters.excludedTags.length > 0 || filters.maxMinutes || filters.query.trim();
 
-  const totals = new Map<string, number>();
-  for (const r of recipes) for (const t of r.tags) totals.set(t, (totals.get(t) ?? 0) + 1);
+  const totals = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const r of recipes) for (const t of r.tags) totals.set(t, (totals.get(t) ?? 0) + 1);
+    return totals;
+  }, [recipes]);
   // While filtering, only offer tags that would still match something.
-  const visible = tags
-    .map((t) => ({
-      ...t,
-      total: totals.get(t.name) ?? 0,
-      // A hidden tag shows how many recipes it's hiding.
-      count: narrowed && !filters.excludedTags.includes(t.name) ? (filteredTagCounts.get(t.name) ?? 0) : (totals.get(t.name) ?? 0),
-    }))
-    .filter((t) => t.count > 0 || filters.tags.includes(t.name) || filters.excludedTags.includes(t.name));
-  const groups = groupTags(visible, (t) => t.category);
+  const groups = useMemo(() => {
+    const visible = tags
+      .map((t) => ({
+        ...t,
+        total: totals.get(t.name) ?? 0,
+        // A hidden tag shows how many recipes it's hiding.
+        count: narrowed && !filters.excludedTags.includes(t.name) ? (filteredTagCounts.get(t.name) ?? 0) : (totals.get(t.name) ?? 0),
+      }))
+      .filter((t) => t.count > 0 || filters.tags.includes(t.name) || filters.excludedTags.includes(t.name));
+    return groupTags(visible, (t) => t.category);
+  }, [tags, totals, narrowed, filters.tags, filters.excludedTags, filteredTagCounts]);
 
   // Each click moves a tag along: off → show only these → hide these → off.
   const cycleTag = (name: string) => {
@@ -323,4 +328,4 @@ export function Sidebar({
       </div>
     </aside>
   );
-}
+});

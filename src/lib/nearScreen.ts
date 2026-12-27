@@ -1,4 +1,4 @@
-import { createContext, useEffect, useState, useSyncExternalStore, type RefObject } from "react";
+import { createContext, useCallback, useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 
 /**
  * Tells elements in a long scrolling list when they come within reach of the screen and
@@ -79,21 +79,38 @@ export interface PhotoSweep {
 
 export function photoSweep(batch = 8, every = 80): PhotoSweep {
   let upTo = 0;
-  const listeners = new Set<() => void>();
-  const subscribe = (fn: () => void) => {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
-  };
+  // Keyed by list index so advancing `upTo` only wakes the newly eligible batch
+  // instead of running snapshot checks across every mounted slot.
+  const listeners = new Map<number, Set<() => void>>();
   return {
     use(index) {
+      const subscribe = useCallback(
+        (fn: () => void) => {
+          if (index < upTo) return () => {};
+          let bucket = listeners.get(index);
+          if (!bucket) listeners.set(index, (bucket = new Set()));
+          bucket.add(fn);
+          return () => {
+            bucket.delete(fn);
+            if (bucket.size === 0) listeners.delete(index);
+          };
+        },
+        [index],
+      );
       return useSyncExternalStore(subscribe, () => index < upTo);
     },
     start(total, busy) {
       const timer = window.setInterval(() => {
         if (upTo >= total) return window.clearInterval(timer);
         if (busy()) return;
+        const prev = upTo;
         upTo += batch;
-        for (const fn of listeners) fn();
+        for (let i = prev; i < upTo; i++) {
+          const bucket = listeners.get(i);
+          if (!bucket) continue;
+          listeners.delete(i);
+          for (const fn of bucket) fn();
+        }
       }, every);
       return () => window.clearInterval(timer);
     },

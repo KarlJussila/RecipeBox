@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Clock, ShoppingBasket } from "lucide-react";
 import { formatMinutes } from "../lib/extract/duration";
 import { LoadPhotos, nearScreen, photoSweep, scrollParent, useNearScreen, type NearScreen, type PhotoSweep } from "../lib/nearScreen";
@@ -78,19 +78,19 @@ function guessHeight(recipe: RecipeSummary, column: number): number {
  */
 const HANDLED = "top-0 transition-[top] duration-300 ease-paper group-hover:-top-[3px] active:top-0 active:duration-100";
 
-export function RecipeCard({
+export const RecipeCard = memo(function RecipeCard({
   recipe,
   onOpen,
 }: {
   recipe: RecipeSummary;
-  onOpen: () => void;
+  onOpen: (id: string) => void;
 }) {
   const arriving = useArriving(recipe);
   return (
     <article className={cx("group card-cast relative", arriving && "animate-drop-in")}>
       <button
         type="button"
-        onClick={onOpen}
+        onClick={() => onOpen(recipe.id)}
         data-tile={recipe.id}
         className={cx("card-face relative block w-full px-3 pt-3 pb-4 text-left", HANDLED)}
         aria-label={recipe.title}
@@ -113,22 +113,22 @@ export function RecipeCard({
       <BasketButton recipe={recipe} className="absolute top-3 right-3" />
     </article>
   );
-}
+});
 
 /** The newest recipe, set large like a magazine cover. */
-export function FeaturedRecipe({
+export const FeaturedRecipe = memo(function FeaturedRecipe({
   recipe,
   onOpen,
 }: {
   recipe: RecipeSummary;
-  onOpen: () => void;
+  onOpen: (id: string) => void;
 }) {
   const arriving = useArriving(recipe);
   return (
     <article className={cx("group relative", arriving ? "animate-drop-in" : "animate-rise")}>
       <button
         type="button"
-        onClick={onOpen}
+        onClick={() => onOpen(recipe.id)}
         aria-label={recipe.title}
         data-tile={recipe.id}
         className="card-stock relative top-0 grid w-full p-4 text-left shadow-card transition-[top,box-shadow] duration-300 ease-paper hover:-top-[2px] hover:shadow-card-lift active:top-0 active:shadow-card-press active:duration-100 @3xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]"
@@ -152,7 +152,7 @@ export function FeaturedRecipe({
       <BasketButton recipe={recipe} className="absolute top-4 left-4 backdrop-blur" />
     </article>
   );
-}
+});
 
 /** The narrowest a card gets, and the space around each card, across and down alike. */
 const CARD_MIN = 248;
@@ -179,22 +179,23 @@ const sizeKey = (r: RecipeSummary, column: number) =>
 /**
  * Holds one card in its column. Once the card's height is sure, the browser skips
  * drawing it while it's well off screen, standing in a box of that height, so a box of
- * hundreds of recipes lays out as quickly as a few dozen. When the card comes within a
- * screen and a half of view, it's drawn ahead of showing, and its photo loads then if the
- * grid's sweep through the box hasn't loaded it already.
+ * hundreds of recipes lays out as quickly as a few dozen. A guessed height won't do: the
+ * cards on screen would jump as the ones above them came into view. When the card comes
+ * within a screen and a half of view, it's drawn ahead of showing, and its photo loads then
+ * if the grid's sweep through the box hasn't loaded it already.
  *
  * Nothing in a card may get a compositing layer of its own (backdrop-filter, will-change,
  * and the like): WebKitGTK 2.54 can deadlock when layers come and go while the page
  * scrolls on its own thread, and skipping cards makes their layers come and go.
  */
-function Slot({
+const Slot = memo(function Slot({
   recipe,
   index,
   height,
   near,
   sweep,
   measure,
-  children,
+  onOpen,
 }: {
   recipe: RecipeSummary;
   index: number;
@@ -202,7 +203,7 @@ function Slot({
   near: NearScreen;
   sweep: PhotoSweep;
   measure: ResizeObserver;
-  children: ReactNode;
+  onOpen: (id: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const seen = useNearScreen(near, ref);
@@ -228,10 +229,12 @@ function Slot({
         ...(height !== undefined && { contentVisibility: "auto", containIntrinsicHeight: `${height}px` }),
       }}
     >
-      <LoadPhotos value={load}>{children}</LoadPhotos>
+      <LoadPhotos value={load}>
+        <RecipeCard recipe={recipe} onOpen={onOpen} />
+      </LoadPhotos>
     </div>
   );
-}
+});
 
 /**
  * The cards laid out like a spread of index cards: in columns, each card dropped into
@@ -242,9 +245,12 @@ function Slot({
  */
 export const RecipeGrid = memo(function RecipeGrid({
   recipes,
+  paused = false,
   onOpen,
 }: {
   recipes: RecipeSummary[];
+  /** Pauses background photo sweeping while a recipe, the editor, or the shopping list covers the grid. */
+  paused?: boolean;
   onOpen: (id: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -252,12 +258,30 @@ export const RecipeGrid = memo(function RecipeGrid({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    let timer = 0;
+    let lastCols = 0;
+    const apply = (w: number) => {
+      lastCols = Math.max(1, Math.floor((w + GAP) / (CARD_MIN + GAP)));
+      setWidth(w);
+    };
     // A width of nothing (the grid hidden) would pile every card into one column.
-    const read = () => el.clientWidth > 0 && setWidth(el.clientWidth);
+    // Column-count changes apply immediately; continuous pixel drags settle after 120 ms
+    // so resizing the window doesn't thrash the masonry layout on every frame.
+    const read = () => {
+      const w = el.clientWidth;
+      if (w <= 0) return;
+      const nextCols = Math.max(1, Math.floor((w + GAP) / (CARD_MIN + GAP)));
+      clearTimeout(timer);
+      if (lastCols === 0 || nextCols !== lastCols) apply(w);
+      else timer = window.setTimeout(() => apply(w), 120);
+    };
     read();
     const observer = new ResizeObserver(read);
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    };
   }, []);
   const count = Math.max(1, Math.floor((width + GAP) / (CARD_MIN + GAP)));
   const column = Math.round((width - GAP * (count - 1)) / count);
@@ -265,8 +289,19 @@ export const RecipeGrid = memo(function RecipeGrid({
   const near = useMemo(() => nearScreen(() => scrollParent(ref.current)), []);
   useEffect(() => () => near.stop(), [near]);
   const sweep = useMemo(() => photoSweep(), []);
-  useEffect(() => sweep.start(recipes.length, () => "scrolling" in (ref.current?.dataset ?? {})), [sweep, recipes.length]);
-  const index = new Map(recipes.map((r, i) => [r.id, i]));
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  useEffect(
+    () => sweep.start(recipes.length, () => pausedRef.current || document.hidden || "scrolling" in (ref.current?.dataset ?? {})),
+    [sweep, recipes.length],
+  );
+  const { index, byId } = useMemo(
+    () => ({
+      index: new Map(recipes.map((r, i) => [r.id, i])),
+      byId: new Map(recipes.map((r) => [r.id, r])),
+    }),
+    [recipes],
+  );
 
   // While the box scrolls, cards passing under the pointer don't lift. Each lift gives the
   // card a compositing layer for a moment, and WebKitGTK can deadlock when layers come and
@@ -288,8 +323,8 @@ export const RecipeGrid = memo(function RecipeGrid({
     };
   }, []);
 
-  const byId = useRef(new Map<string, RecipeSummary>());
-  byId.current = new Map(recipes.map((r) => [r.id, r]));
+  const byIdRef = useRef(byId);
+  byIdRef.current = byId;
   const columnRef = useRef(column);
   columnRef.current = column;
   // Counts measurements, so the slots take up their cards' new heights.
@@ -304,20 +339,27 @@ export const RecipeGrid = memo(function RecipeGrid({
       waiting = true;
       void document.fonts.ready.then(() => {
         waiting = false;
-        if (ref.current) record(ref.current.querySelectorAll("[data-id]"));
+        if (ref.current) {
+          record(
+            Array.from(ref.current.querySelectorAll("[data-id]"), (slot) => ({
+              slot,
+              boxHeight: slot.getBoundingClientRect().height,
+            })),
+          );
+        }
       });
     };
-    const record = (slots: Iterable<Element>) => {
+    const record = (items: Iterable<{ slot: Element; boxHeight: number }>) => {
       const sure = document.fonts.status === "loaded";
       if (!sure) afterFonts();
       let changed = false;
-      for (const slot of slots) {
-        const recipe = byId.current.get((slot as HTMLElement).dataset.id!);
+      for (const { slot, boxHeight } of items) {
+        const recipe = byIdRef.current.get((slot as HTMLElement).dataset.id!);
         if (!recipe) continue;
         const key = sizeKey(recipe, columnRef.current);
         // Exact, not rounded: rounding would leave every card skipped off screen up to half
         // a pixel off, and the cards below would creep as the ones above came into view.
-        const height = slot.getBoundingClientRect().height - ROOM.top - ROOM.bottom;
+        const height = boxHeight - ROOM.top - ROOM.bottom;
         // Hidden while a recipe is open, the slot has no size to measure.
         if (height <= 0) continue;
         const known = cardHeights.get(key);
@@ -330,7 +372,18 @@ export const RecipeGrid = memo(function RecipeGrid({
     };
     return record;
   }, []);
-  const measure = useMemo(() => new ResizeObserver((entries) => record(entries.map((e) => e.target))), [record]);
+  const measure = useMemo(
+    () =>
+      new ResizeObserver((entries) =>
+        record(
+          entries.map((e) => ({
+            slot: e.target,
+            boxHeight: e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height + ROOM.top + ROOM.bottom,
+          })),
+        ),
+      ),
+    [record],
+  );
   useEffect(() => () => measure.disconnect(), [measure]);
 
   // Each card's column is settled when the cards are laid out, from the heights known then
@@ -349,7 +402,7 @@ export const RecipeGrid = memo(function RecipeGrid({
     return cols;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order, count, column]);
-  const columns = placed.map((ids) => ids.map((id) => byId.current.get(id)!));
+  const columns = placed.map((ids) => ids.map((id) => byId.get(id)!));
   const sureHeight = (r: RecipeSummary) => {
     const known = cardHeights.get(sizeKey(r, column));
     return known?.sure ? known.height : undefined;
@@ -359,15 +412,23 @@ export const RecipeGrid = memo(function RecipeGrid({
     <div ref={ref} data-masonry className="flex items-start" style={{ gap: GAP }}>
       {/* The cards wait for the grid's width, so they're built once in the right columns
           rather than all in one column first. */}
-      {width > 0 && columns.map((col, i) => (
-        <div key={i} className="flex min-w-0 flex-1 flex-col" style={{ gap: GAP }}>
-          {col.map((r) => (
-            <Slot key={r.id} recipe={r} index={index.get(r.id)!} height={sureHeight(r)} near={near} sweep={sweep} measure={measure}>
-              <RecipeCard recipe={r} onOpen={() => onOpen(r.id)} />
-            </Slot>
-          ))}
-        </div>
-      ))}
+      {width > 0 &&
+        columns.map((col, i) => (
+          <div key={i} className="flex min-w-0 flex-1 flex-col" style={{ gap: GAP }}>
+            {col.map((r) => (
+              <Slot
+                key={r.id}
+                recipe={r}
+                index={index.get(r.id)!}
+                height={sureHeight(r)}
+                near={near}
+                sweep={sweep}
+                measure={measure}
+                onOpen={onOpen}
+              />
+            ))}
+          </div>
+        ))}
     </div>
   );
 });
