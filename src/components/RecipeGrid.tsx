@@ -15,7 +15,7 @@ function useArriving(recipe: RecipeSummary): boolean {
   return arriving;
 }
 
-function BasketButton({ recipe, className }: { recipe: RecipeSummary; className?: string }) {
+function BasketButton({ recipe }: { recipe: RecipeSummary }) {
   const listed = useOnShoppingList(recipe.id);
   const label = listed ? "Take off the shopping list" : "Add to shopping list";
   return (
@@ -32,7 +32,6 @@ function BasketButton({ recipe, className }: { recipe: RecipeSummary; className?
         listed
           ? "bg-spine text-cream shadow-soft"
           : "bg-transparent text-transparent group-hover:bg-card/90 group-hover:text-ink-soft group-hover:shadow-soft hover:bg-card focus-visible:bg-card/90 focus-visible:text-ink-soft focus-visible:shadow-soft",
-        className,
       )}
     >
       <ShoppingBasket className="size-5" strokeWidth={1.9} />
@@ -92,7 +91,7 @@ export const RecipeCard = memo(function RecipeCard({
         type="button"
         onClick={() => onOpen(recipe.id)}
         data-tile={recipe.id}
-        className={cx("card-face relative block w-full px-3 pt-3 pb-4 text-left", HANDLED)}
+        className={cx("peer card-face relative block w-full px-3 pt-3 pb-4 text-left", HANDLED)}
         aria-label={recipe.title}
       >
         <div
@@ -110,7 +109,13 @@ export const RecipeCard = memo(function RecipeCard({
           </div>
         </div>
       </button>
-      <BasketButton recipe={recipe} className="absolute top-3 right-3" />
+      {/* Set in from the photo's corner, it rises and settles with the card under it. */}
+      <div
+        data-basket
+        className="absolute top-5 right-5 transition-[top] duration-300 ease-paper group-hover:top-[17px] peer-active:top-5 peer-active:duration-100"
+      >
+        <BasketButton recipe={recipe} />
+      </div>
     </article>
   );
 });
@@ -131,7 +136,7 @@ export const FeaturedRecipe = memo(function FeaturedRecipe({
         onClick={() => onOpen(recipe.id)}
         aria-label={recipe.title}
         data-tile={recipe.id}
-        className="card-stock relative top-0 grid w-full p-4 text-left shadow-card transition-[top,box-shadow] duration-300 ease-paper hover:-top-[2px] hover:shadow-card-lift active:top-0 active:shadow-card-press active:duration-100 @3xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]"
+        className="peer card-stock relative top-0 grid w-full p-4 text-left shadow-card transition-[top,box-shadow] duration-300 ease-paper group-hover:-top-[2px] group-hover:shadow-card-lift active:top-0 active:shadow-card-press active:duration-100 @3xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]"
       >
         <div data-turn="photo" className="overflow-hidden rounded-[2px] ring-1 ring-[rgb(60_40_20/0.12)]">
           <RecipeImage file={recipe.image} title={recipe.title} className="aspect-[16/10] size-full" />
@@ -149,7 +154,9 @@ export const FeaturedRecipe = memo(function FeaturedRecipe({
           </div>
         </div>
       </button>
-      <BasketButton recipe={recipe} className="absolute top-4 left-4 backdrop-blur" />
+      <div className="absolute top-6 left-6 transition-[top] duration-300 ease-paper group-hover:top-[22px] peer-active:top-6 peer-active:duration-100">
+        <BasketButton recipe={recipe} />
+      </div>
     </article>
   );
 });

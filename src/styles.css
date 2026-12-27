@@ -463,11 +463,15 @@
 /* Cards stay put while the box scrolls, rather than lifting as they pass under the
    pointer (see RecipeGrid). */
 [data-masonry][data-scrolling] [data-id] button,
+[data-masonry][data-scrolling] [data-id] [data-basket],
 [data-masonry][data-scrolling] [data-id] article::before {
   transition: none;
 }
 [data-masonry][data-scrolling] [data-id] .card-face {
   top: 0;
+}
+[data-masonry][data-scrolling] [data-id] [data-basket] {
+  top: calc(var(--spacing) * 5);
 }
 [data-masonry][data-scrolling] [data-id] article::before {
   border-image-source: var(--card-shadow-image);
