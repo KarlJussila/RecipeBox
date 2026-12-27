@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { bucketSections } from "../lib/buckets";
 import { formatMinutes } from "../lib/extract/duration";
-import { splitAmount } from "../lib/ingredients";
+import { splitAmounts } from "../lib/ingredients";
 import { lineKeys, openRecipes } from "../lib/openRecipes";
 import { shoppingList, useOnShoppingList } from "../lib/shoppingList";
 import type { Tag } from "../lib/tags";
@@ -17,12 +17,14 @@ import { TagEditor } from "./TagEditor";
 import { Button, cx, Dialog, IconButton, isMac, PrintedHeading, useToast } from "./ui";
 
 export function IngredientText({ line }: { line: string }) {
-  const [amount, rest] = splitAmount(line);
-  return (
-    <>
-      {amount && <strong className="font-semibold text-ink transition-colors duration-200">{amount}</strong>}
-      {rest}
-    </>
+  return splitAmounts(line).map((part, i) =>
+    part.amount ? (
+      <strong key={i} className="font-semibold text-ink transition-colors duration-200">
+        {part.text}
+      </strong>
+    ) : (
+      part.text
+    ),
   );
 }
 
