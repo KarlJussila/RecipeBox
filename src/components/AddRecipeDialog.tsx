@@ -1,5 +1,5 @@
 import { FileInput, Link2, LoaderCircle, PenLine, Puzzle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, Input } from "./ui";
 
 export function looksLikeUrl(text: string): boolean {
@@ -23,6 +23,7 @@ export function AddRecipeDialog({
   onShowExtensionHelp: () => void;
 }) {
   const [url, setUrl] = useState("");
+  const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,6 +32,7 @@ export function AddRecipeDialog({
       setUrl("");
       setError(null);
       setBusy(false);
+      input.current?.focus();
       // Pre-fill from the clipboard when it holds a link; that's usually why the dialog was opened.
       navigator.clipboard
         ?.readText()
@@ -66,11 +68,11 @@ export function AddRecipeDialog({
         </label>
         <div className="mt-2 flex gap-2">
           <Input
+            ref={input}
             id="recipe-url"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://cooking.nytimes.com/recipes/…"
-            autoFocus
             disabled={busy}
             className="h-12 text-base"
           />
