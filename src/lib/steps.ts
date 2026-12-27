@@ -30,7 +30,10 @@ export function isNoteSection(section: Section): boolean {
 
 export function dropFiller(text: string): string {
   return text
-    .split(/(?<=[.!?→])\s+/)
+    // Split after the punctuation. A lookbehind would do it in one go, but Safari before 16.4
+    // can't read one, and the whole app would fail to start.
+    .replace(/([.!?→])\s+/g, "$1\0")
+    .split("\0")
     .filter((sentence) => !FILLER.test(sentence))
     .join(" ")
     .trim();
