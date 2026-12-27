@@ -8,6 +8,9 @@
 /* Dark mode is a user choice (Settings → Appearance), applied as a class on <html>. */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Focus shows only while she's getting around with the keyboard (see keyboardFocus.ts). */
+@custom-variant focus-visible (html[data-keyboard] &:focus-visible);
+
 /*
  * "Recipe box" design system.
  *
@@ -230,6 +233,9 @@
     cursor: default;
   }
   :focus-visible {
+    outline: none;
+  }
+  html[data-keyboard] :focus-visible {
     outline: 2px solid var(--color-leaf);
     outline-offset: 2px;
   }

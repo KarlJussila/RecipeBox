@@ -3,7 +3,10 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { ToastProvider } from "./components/ui";
 import { api, applyAppearance, loadAppInfo } from "./lib/api";
+import { watchKeyboardFocus } from "./lib/keyboardFocus";
 import "./styles.css";
+
+watchKeyboardFocus();
 
 // The browser fetches a font only once some text asks for it, and sets that text in a
 // stand-in meanwhile, so the handwriting would arrive after the cards and reflow them all.
