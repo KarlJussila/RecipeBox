@@ -466,13 +466,12 @@ export function RecipeView({
       >
         <div ref={topSentinelRef} aria-hidden className="pointer-events-none h-2 -mb-2" />
         <header
+          data-scrolled={scrolled || undefined}
           data-tauri-drag-region
           className={cx(
-            "no-print sticky top-0 z-10 flex items-center gap-1 px-8 transition-colors duration-200",
+            "no-print paper-sheet page-bar sticky top-0 z-10 flex items-center gap-1 px-8",
             isMac ? "h-16 pt-2" : "h-16",
             isMac && alone && "pl-24",
-            // Cut from the same sheet as the page, so it doesn't show as a strip.
-            scrolled && "paper-sheet border-b border-(--sheet-border) [--sheet-size:100cqw_100vh]",
           )}
         >
           <Button variant="ghost" icon={<ArrowLeft className="size-[18px]" />} onClick={onBack} className="-ml-3">

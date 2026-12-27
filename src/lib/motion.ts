@@ -47,6 +47,7 @@ export function turnPage(tile: HTMLElement | null | undefined, opening: boolean,
   flying.append(copy);
   detail.append(flying);
   photo.style.opacity = "0";
+  detail.dataset.turning = "";
   card.style.transformOrigin = "top left";
   card.style.animation = "none";
 
@@ -89,6 +90,7 @@ export function turnPage(tile: HTMLElement | null | undefined, opening: boolean,
     }
     flying.remove();
     photo.style.opacity = "";
+    delete detail.dataset.turning;
     for (const a of moving) a.cancel();
     turning = false;
   });

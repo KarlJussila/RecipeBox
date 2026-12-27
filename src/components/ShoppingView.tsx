@@ -354,12 +354,12 @@ export function ShoppingView({
       className="scrollbar-quiet @container relative h-full overflow-y-auto print:h-auto print:overflow-visible"
     >
       <header
+        data-scrolled={scrolled || undefined}
         data-tauri-drag-region
         className={cx(
-          "no-print sticky top-0 z-10 flex h-16 items-center gap-2 px-8 transition-colors duration-200",
+          "no-print paper-sheet page-bar sticky top-0 z-10 flex h-16 items-center gap-2 px-8",
           isMac && "pt-2",
           isMac && alone && "pl-24",
-          scrolled && "paper-sheet border-b border-(--sheet-border) [--sheet-size:100cqw_100vh]",
         )}
       >
         <Button variant="ghost" icon={<ArrowLeft className="size-[18px]" />} onClick={onBack} className="-ml-3">

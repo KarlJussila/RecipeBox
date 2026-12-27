@@ -153,10 +153,11 @@ export const Sidebar = memo(function Sidebar({
 
   return (
     // The tin casts a soft shadow onto the paper beside it, so they sit on the same table.
+    // Beside a page it's above the page's bar, which is paper too and would hide the shadow.
     <aside
       className={cx(
-        "no-print relative z-[2] flex h-full shrink-0 flex-col bg-spine text-cream shadow-tin",
-        sheetRef ? "w-[380px]" : "w-72",
+        "no-print relative flex h-full shrink-0 flex-col bg-spine text-cream shadow-tin",
+        sheetRef ? "z-[31] w-[380px]" : "z-[2] w-72",
       )}
     >
       {/* Leaves room for the macOS window buttons and lets the window be dragged from here. */}

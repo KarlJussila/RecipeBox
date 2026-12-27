@@ -141,12 +141,12 @@ export function RecipeEditor({
     >
       <div ref={topSentinelRef} aria-hidden className="pointer-events-none h-2 -mb-2" />
       <header
+        data-scrolled={scrolled || undefined}
         data-tauri-drag-region
         className={cx(
-          "sticky top-0 z-30 flex items-center gap-2 px-8 transition-colors duration-200",
+          "paper-sheet page-bar sticky top-0 z-30 flex items-center gap-2 px-8",
           isMac ? "h-16 pt-2" : "h-16",
           isMac && alone && "pl-24",
-          scrolled && "paper-sheet border-b border-(--sheet-border) [--sheet-size:100cqw_100vh]",
         )}
       >
         <Button variant="ghost" icon={<X className="size-[18px]" />} onClick={onCancel} className="-ml-3">

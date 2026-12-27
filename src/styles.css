@@ -257,9 +257,9 @@
   text-rendering: optimizeLegibility;
 }
 
-/* The sheet the cards lie on. A header cut from the same sheet sets `--sheet-size` to the
-   sheet's size, so its stains line up with the page under it instead of showing as a strip.
-   (Pinning it to the window with a fixed attachment would do that too, but WebKit then
+/* The sheet the cards lie on. A bar cut from the same sheet (`page-bar`) sets `--sheet-size`
+   to the sheet's size, so its stains line up with the page under it instead of showing as a
+   strip. (Pinning it to the window with a fixed attachment would do that too, but WebKit then
    repaints the whole sheet on every frame of a scroll.) */
 @utility paper-sheet {
   background-color: var(--sheet);
@@ -271,6 +271,21 @@
     var(--noise);
   background-size: var(--sheet-size, 100% 100%), var(--sheet-size, 100% 100%), var(--sheet-size, 100% 100%), var(--sheet-size, 100% 100%), auto;
   background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, repeat;
+}
+
+/* The bar over a scrolling page. It's paper all along, which can't be told from the page
+   under it, so nothing shows through as it scrolls. Only the line under it comes and goes.
+   While the page turns, the card grows into place under the bar, so the paper is left off. */
+@utility page-bar {
+  --sheet-size: 100cqw 100vh;
+  border-bottom: 1px solid transparent;
+  transition: border-color 200ms;
+  &[data-scrolled] {
+    border-color: var(--sheet-border);
+  }
+  [data-turning] &:not([data-scrolled]) {
+    background: none;
+  }
 }
 
 /* An index card: yellowed toward its edges, mottled, and grained. Pair it with
