@@ -108,7 +108,9 @@ Open **Settings → Backups → Open data folder**. The default location is
 The list of open recipes, your place in each, and the shopping list are in the web
 view’s `localStorage` instead. See [openRecipes.ts](../src/lib/openRecipes.ts) and
 [shoppingList.ts](../src/lib/shoppingList.ts). If an ingredient is under the wrong aisle
-of the shopping list, add its name to [aisles.ts](../src/lib/aisles.ts).
+of the shopping list, add its name to [aisles.ts](../src/lib/aisles.ts). If it’s
+something made from an ingredient, such as “lemon extract”, check that the last word
+is in `PRODUCTS` there.
 
 [Recipe files](../src-tauri/src/recipe_file.rs) are ZIP archives containing
 `recipes.json` and photos in `images/`. [Backups](../src-tauri/src/backup.rs)
