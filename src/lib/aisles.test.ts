@@ -60,6 +60,7 @@ describe("placeIngredient", () => {
     expect(at("3 garlic cloves, mashed to a paste")).toBe("Produce: Garlic");
     expect(at("1 teaspoon grated ginger or ginger paste")).toBe("Produce: Ginger");
     expect(at("5 ounces baby lettuce mix")).toBe("Produce: Lettuce");
+    expect(at("2 tablespoons crispy fried shallots")).toBe("Produce: Shallots");
     expect(at("1 teaspoon sea salt flakes")).toBe("Basics: Salt and pepper");
   });
 
