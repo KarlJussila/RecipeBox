@@ -122,7 +122,8 @@ function BackupTab({ info, onRestored }: { info: AppInfo; onRestored: () => void
   const [busy, setBusy] = useState(false);
 
   const exportBackup = async () => {
-    const date = new Date().toISOString().slice(0, 10);
+    // Sweden writes dates as 2026-12-31. toISOString would give tomorrow's, on a western evening.
+    const date = new Date().toLocaleDateString("sv");
     const dest = await saveDialog({ defaultPath: `Recipe Box Backup ${date}.zip`, filters: [{ name: "Recipe Box backup", extensions: ["zip"] }] });
     if (!dest) return;
     setBusy(true);
