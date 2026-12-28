@@ -67,7 +67,7 @@ const WORDS: Partial<Record<Aisle, string>> = {
     Canned pumpkin: pumpkin purée | Pumpkin spice: pumpkin spice, pumpkin pie spice | Applesauce: applesauce, apple sauce | Apple butter | Nut butter | Cashew butter | Cocoa butter
     Rose water: rose water, rosewater | Orange blossom water: orange blossom water, orange flower water | Coconut water | Tonic water | Sparkling water: sparkling water, soda water, club soda, seltzer
     Cranberry juice | Pomegranate juice | Apple juice | Pineapple juice | Grape juice | Tomato juice | Vegetable juice | Clam juice | Lemonade | Limeade | Ginger ale | Ginger beer | Soda: lemon-lime soda, cola, root beer | Bitters
-    Fried onions: fried onion | Candied ginger: candied ginger, crystallized ginger | Candied peel: candied peel, candied orange, candied lemon, candied citrus
+    French fried onions: french fried onion | Candied ginger: candied ginger, crystallized ginger | Candied peel: candied peel, candied orange, candied lemon, candied citrus
     Dry mustard: dry mustard, mustard powder, ground mustard | Dried ginger: ginger powder | Celery salt | Onion salt | Lemon pepper | Chili sauce: chili sauce, chile sauce | Bean sauce | Bean paste
     Milk powder: milk powder, powdered milk, dry milk | Malted milk powder: malted milk, malted milk powder | Coconut sugar | Coconut aminos | Pomegranate molasses | Cornflakes: cornflake, corn flake
     Dried shrimp | Bacon bits | Beef jerky`,

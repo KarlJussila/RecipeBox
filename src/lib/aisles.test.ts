@@ -51,6 +51,8 @@ describe("placeIngredient", () => {
     ["1 cup mushroom stock", "Pantry: Broth"],
     ["1 (8-ounce) bottle clam juice", "Pantry: Clam juice"],
     ["2 teaspoons rose water", "Pantry: Rose water"],
+    ["2 cups canned fried onions", "Pantry: Canned onions"],
+    ["1 cup French fried onions", "Pantry: French fried onions"],
     ["1 cup pasta sauce", "Pantry: Tomato sauce"],
     ["1 tablespoon tamarind paste", "Pantry: null"],
   ])("keeps what's made from a thing apart from it: %s", (line, place) => expect(at(line)).toBe(place));
@@ -61,6 +63,7 @@ describe("placeIngredient", () => {
     expect(at("1 teaspoon grated ginger or ginger paste")).toBe("Produce: Ginger");
     expect(at("5 ounces baby lettuce mix")).toBe("Produce: Lettuce");
     expect(at("2 tablespoons crispy fried shallots")).toBe("Produce: Shallots");
+    expect(at("1 cup fried onions")).toBe("Produce: Onions");
     expect(at("1 teaspoon sea salt flakes")).toBe("Basics: Salt and pepper");
   });
 
