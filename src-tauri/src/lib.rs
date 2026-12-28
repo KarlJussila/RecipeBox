@@ -478,6 +478,11 @@ pub fn run() {
                 app.deep_link().on_open_url(move |_| focus_main_window(&handle));
             }
             server::start(app.handle().clone());
+
+            // Without clipboard access, Windows asks for permission when Add a recipe looks there
+            // for a link.
+            let window = &app.config().app.windows[0];
+            tauri::WebviewWindowBuilder::from_config(app.handle(), window)?.enable_clipboard_access().build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
