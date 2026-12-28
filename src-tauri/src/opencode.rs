@@ -141,7 +141,7 @@ impl Address {
 /// opencode, set up to use only the app's own folders. `home` stands in for the user's home
 /// folder, and it runs there.
 fn command(binary: &Path, data_dir: &Path, agent_dir: &Path, home: &Path) -> Command {
-    let mut command = Command::new(binary);
+    let mut command = crate::install::hidden(binary);
     // Any inherited from the user's shell would bring their setup back in.
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("OPENCODE_") {

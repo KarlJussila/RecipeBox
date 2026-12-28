@@ -1,6 +1,6 @@
 # Recipe Box
 
-Recipe Box is a desktop recipe collection for macOS and Linux. Save a recipe
+Recipe Box is a desktop recipe collection for macOS, Windows, and Linux. Save a recipe
 from the web or type in your own. Your recipes, photos, and kitchen notes stay
 on your computer, so you can search, print, and cook offline.
 
@@ -38,13 +38,17 @@ between steps and **Esc** to return to the recipe.
 
 Download the installer for your computer from [GitHub Releases](https://github.com/KarlJussila/RecipeBox/releases).
 
-- **Mac with Apple silicon** (macOS 12 or later) — Open the `.dmg` and drag
+- **Mac** (macOS 12 or later, Apple silicon or Intel) — Open the `.dmg` and drag
   **Recipe Box** to Applications. The app isn’t notarized. If macOS blocks the
   first launch, dismiss the warning, then go to **System Settings → Privacy & Security**
-  and click **Open Anyway**. After that, the app tells you when a new version is
-  out. Click **Update** to install it. Your recipes stay as they are.
+  and click **Open Anyway**.
+- **Windows** (10 or 11, x86-64) — Run the `-setup.exe`. The app isn’t signed. If Windows
+  says it protected your PC, click **More info**, then **Run anyway**.
 - **Linux** (x86-64) — Install the `.deb` on Debian or Ubuntu, or make the
   `.AppImage` executable and run it.
+
+The app tells you when a new version is out. Click **Update** to install it. Your
+recipes stay as they are.
 
 ## Save a recipe
 

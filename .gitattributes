@@ -1,0 +1,2 @@
+# The Windows build would otherwise put CRLF in the model's messages and the extension.
+* text=auto eol=lf

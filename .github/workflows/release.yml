@@ -10,16 +10,21 @@ on:
 permissions:
   contents: write
 
+env:
+  TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
+
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
         include:
+          # One app holding an Apple silicon and an Intel program. macOS runs the right one.
           - platform: macos-latest
-            args: --target aarch64-apple-darwin
+            args: --target universal-apple-darwin
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
           - platform: ubuntu-22.04
-            args: ""
+          - platform: windows-latest
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -29,7 +34,7 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
+          targets: ${{ matrix.targets }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -42,12 +47,30 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Signs the Mac app's updates (see "Release a new version" in docs/development.md).
+          # Signs the updates (see "Release a new version" in docs/development.md).
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
+          tagName: ${{ env.TAG }}
           releaseName: Recipe Box ${{ github.ref_type == 'tag' && github.ref_name || format('build {0}', github.run_number) }}
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  # Each build above adds its own lines to latest.json, and two that finish together can lose
+  # one's. Without its lines, that system never hears about the update.
+  check-updates:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Look for every system in latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "$TAG" --pattern latest.json
+          jq '.platforms | map_values(.url)' latest.json
+          for system in darwin-aarch64 darwin-x86_64 windows-x86_64 linux-x86_64-appimage linux-x86_64-deb; do
+            jq -e --arg s "$system" '.platforms[$s]' latest.json > /dev/null || { echo "::error::latest.json has no $system. Run that build again."; missing=1; }
+          done
+          exit "${missing:-0}"

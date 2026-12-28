@@ -47,6 +47,13 @@ const ARCHIVE: Option<Archive> = if cfg!(all(target_os = "macos", target_arch = 
         size: 129_773_307,
         sha256: "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217",
     })
+} else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+    // The other x64 one needs AVX2, which inexpensive PCs went without until around 2021.
+    Some(Archive {
+        file: "opencode-windows-x64-baseline.zip",
+        size: 131_273_531,
+        sha256: "3c983d26dba540fd984ba5c49af219ac5dc59067ee45ed3b293e500b6dbd3ea6",
+    })
 } else {
     None
 };
@@ -68,7 +75,16 @@ fn versions_dir(data_dir: &Path) -> PathBuf {
 }
 
 fn binary(data_dir: &Path) -> PathBuf {
-    versions_dir(data_dir).join(VERSION).join("opencode")
+    versions_dir(data_dir).join(VERSION).join(format!("opencode{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// A command that runs out of sight. On Windows it would otherwise open a console window.
+pub fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    command
 }
 
 /// One download at a time: a job that starts during the download waits for it.
@@ -141,9 +157,9 @@ async fn fetch(url: &str, archive: &Archive, dest: &Path, progress: impl Fn(u64)
     Ok(())
 }
 
-/// Unpacks with the system's tar, which reads the .tar.gz on Linux and the .zip on macOS.
+/// Unpacks with the system's tar, which reads the .tar.gz on Linux and the .zip on macOS and Windows.
 async fn unpack(archive: &Path, dir: &Path) -> Result<(), String> {
-    let output = Command::new("tar")
+    let output = hidden("tar")
         .arg("-xf")
         .arg(archive)
         .arg("-C")
