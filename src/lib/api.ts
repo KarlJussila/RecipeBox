@@ -180,11 +180,11 @@ export const api = {
   print: async () => (navigator.userAgent.includes("Mac") ? invoke<void>("print_page") : window.print()),
   /** The number of a newer version, or null when this is the latest. */
   checkForUpdate: () => invoke<string | null>("check_for_update"),
-  /** Puts the version just found in this one's place. It runs from the next start. */
+  /** Gets the version just found ready to run at the next start. */
   installUpdate: (onProgress: (percent: number) => void) => {
     const progress = new Channel<number>();
     progress.onmessage = onProgress;
     return invoke<void>("install_update", { progress });
   },
-  restartApp: () => invoke<void>("restart_app"),
+  restartIntoUpdate: () => invoke<void>("restart_into_update"),
 };

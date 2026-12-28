@@ -12,7 +12,7 @@ export type UpdateState =
   | { name: "unchecked" }
   | { name: "ready"; version: string }
   | { name: "installing"; version: string; percent: number }
-  /** In place, and waiting for a moment to reopen the app. */
+  /** Ready to run, and waiting for a moment to reopen the app. */
   | { name: "installed"; version: string }
   | { name: "failed"; version: string };
 
@@ -88,8 +88,13 @@ export function useUpdates(idle: boolean): Updates {
   }, [set]);
 
   useEffect(() => {
-    if (state.name === "installed" && idle) void api.restartApp();
-  }, [state.name, idle]);
+    if (state.name !== "installed" || !idle) return;
+    const { version } = state;
+    api.restartIntoUpdate().catch((e) => {
+      console.error("Couldn't install the update:", e);
+      set({ name: "failed", version });
+    });
+  }, [state, idle, set]);
 
   return { state, check: () => void check(true), install: () => void install() };
 }
