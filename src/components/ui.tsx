@@ -19,6 +19,7 @@ export function cx(...classes: (string | false | null | undefined)[]): string {
 }
 
 export const isMac = navigator.userAgent.includes("Mac");
+export const isWindows = navigator.userAgent.includes("Windows");
 
 // ---------------------------------------------------------------------------
 // Buttons

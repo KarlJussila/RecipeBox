@@ -3188,6 +3188,7 @@ name = "recipe-box"
 version = "0.2.1"
 dependencies = [
  "chrono",
+ "dunce",
  "encoding_rs",
  "image",
  "imagesize",

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, applyAppearance, loadAppInfo, type AiSettings, type AppInfo, type Appearance, type Settings } from "../lib/api";
 import type { Updates } from "../lib/updates";
 import { AiTab } from "./AiSettings";
-import { Button, cx, Dialog, isMac, useToast } from "./ui";
+import { Button, cx, Dialog, isMac, isWindows, useToast } from "./ui";
 import { VersionFooter } from "./UpdateNotice";
 
 export type SettingsTab = "ai" | "extension" | "appearance" | "backup";
@@ -41,6 +41,10 @@ function ExtensionTab({ info }: { info: AppInfo }) {
         <>
           In the window that opens, press <kbd>⌘</kbd> <kbd>Shift</kbd> <kbd>G</kbd>, paste, press Return, and click{" "}
           <strong>Select</strong>.
+        </>
+      ) : isWindows ? (
+        <>
+          In the window that opens, paste, and click <strong>Select Folder</strong>.
         </>
       ) : (
         <>Choose the folder at that location.</>

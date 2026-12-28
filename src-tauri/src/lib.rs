@@ -256,7 +256,9 @@ fn bundled(app: &tauri::AppHandle, name: &str) -> Result<PathBuf> {
     {
         return Ok(folder);
     }
-    app.path().resolve(name, tauri::path::BaseDirectory::Resource).map_err(|e| e.to_string())
+    let folder = app.path().resolve(name, tauri::path::BaseDirectory::Resource).map_err(|e| e.to_string())?;
+    // On Windows it starts with \\?\, which Chrome's folder window refuses.
+    Ok(dunce::simplified(&folder).to_path_buf())
 }
 
 /// Runs one AI job, with one of the agents in `.opencode`.
