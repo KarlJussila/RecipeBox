@@ -9,6 +9,7 @@ use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 #[derive(Default)]
 pub struct Found {
@@ -70,7 +71,12 @@ pub async fn install_update(found: State<'_, Found>, progress: Channel<u64>) -> 
 pub fn restart_into_update(app: AppHandle, found: State<'_, Found>) -> Result<(), String> {
     let installer = found.installer.lock().unwrap().take();
     match installer {
-        Some(bytes) => found.update()?.install(bytes).map_err(|e| e.to_string()),
+        Some(bytes) => {
+            let update = found.update()?;
+            // The installer ends the app too abruptly for the window's place to be saved.
+            let _ = app.save_window_state(StateFlags::all());
+            update.install(bytes).map_err(|e| e.to_string())
+        }
         None => {
             app.request_restart();
             Ok(())
