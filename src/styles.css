@@ -444,7 +444,16 @@
 /* On paper it's black ink on white, in either appearance: no paper color, stains, or
    shadows, and the photo in grays. The scrolling page lets go so every page prints. */
 @media print {
-  @page { margin: 1.6cm; }
+  @page {
+    margin: 1.6cm;
+    /* Windows prints the date and "tauri.localhost" in the margins unless they hold something. */
+    @top-left { content: ""; }
+    @top-center { content: ""; }
+    @top-right { content: ""; }
+    @bottom-left { content: ""; }
+    @bottom-center { content: ""; }
+    @bottom-right { content: ""; }
+  }
   :root, .dark {
     color-scheme: light;
     --color-ink: #000;
